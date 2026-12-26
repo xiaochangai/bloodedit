@@ -1,16 +1,22 @@
 # BloodEdit 0.2.2 verification
 
-**Experimental Windows build.** Cross-compiled on macOS arm64 on 2026-12-26. Windows desktop execution, native PowerShell/MSVC build and CI execution remain unverified. Independent Linux x64 and macOS verification passed.
+**Experimental Windows build.** Cross-compiled on macOS arm64 on 2026-12-26. Interactive Windows 11 desktop execution remains unverified. Native Windows CI validation is in progress; see the release pipeline notes below. Independent Linux x64 and macOS verification passed.
 
-**Windows 实验版**于 2026-12-26 在 macOS arm64 上交叉构建。Linux x64 与 macOS 独立复测已通过；Windows 桌面实测、原生 MSVC 构建和 CI 尚未验证。请仅使用测试文件。
+**Windows 实验版**于 2026-12-26 在 macOS arm64 上交叉构建。Linux x64 与 macOS 独立复测已通过；Windows 11 桌面实测尚未进行；原生 Windows CI 验证进行中。请仅使用测试文件。
 
-## Independent verification · 独立复测
+## Release pipeline validation · 发布流程验证
+
+GitHub Windows Server 2022 runner: [first run](https://github.com/xiaochangai/bloodedit/actions/runs/51913315576) stopped because two Clang installations were returned by PowerShell. [Second run](https://github.com/xiaochangai/bloodedit/actions/runs/51913409254) passed Blood check, lint and all 36 native tests, then failed compiling the Win32 smoke test because MSVC-target Clang rejected two incompatible DPI function-pointer casts. The bridge now calls the documented Windows 11 DPI APIs directly. No strict checks were disabled. Two new isolated macOS-to-Windows cross-builds produced byte-identical 459,264-byte binaries with SHA-256 `c1ce3f6fd88975988525ce07612714e827c737911179c7eb676bd91c37ac1021`; independent static verification confirmed AMD64 GUI PE32+, ASLR/NX, stack, both DPI imports and exact manifest. This digest is now pinned in the cross-preview script. This remains static cross-build verification, not an actual Windows 11 desktop test. Native release EXE is a separate build with embedded license notices, subject to all Windows CI gates.
+
+## Independent verification · 独立复测 (initial commit c4c4372)
 
 - Codex (GPT-6.3 Astra, high reasoning) prepared the 0.2.2 draft. A separate Antigravity read-only review of that draft found a possible legacy Save As extension truncation and other edge cases. Codex then replaced the legacy dialog with the Windows Shell dialog and added regression coverage. The reviewed draft and final patch are distinct; the final patch was independently inspected, not given another full Antigravity review.
 - Final macOS arm64 independent check: Blood 0.0.23 check/lint, 36/36 native release tests, release build/version and portable C ASan/UBSan passed. Rebuilt Windows preview matched the pinned SHA-256; independent PE parse verified AMD64 GUI, ASLR/NX, 8 MiB stack and the exact embedded manifest.
 - Final Linux x64 independent check in an isolated InstaBox Debian 13 container (Blood 0.0.23 archive verified, Clang 19.1.7): check, lint (zero findings), 36/36 native release tests, portable C ASan/UBSan, release build/version and UTF-8 BOM/CRLF Chinese-and-emoji sample inspection passed. The sample SHA-256 remained unchanged. The tested source archive SHA-256 was `2eca45e94235f23aea70974ab88cbd8a28a863204981ebd27bc0502a8136273d`; only this verification report was edited afterward, with implementation, build/test scripts and license verified byte-for-byte against the tested archive. Linux exercises the host stub, not Windows controls.
 
-## Windows preview
+## Windows preview (initial commit c4c4372)
+
+The table below records the earlier privately delivered preview. The later DPI-compatibility build has a new checksum noted above.
 
 | Property | Verified value |
 | --- | --- |
@@ -23,7 +29,7 @@
 
 Two clean offline builds produced identical bytes. A third build passed the pinned SHA-256 check in the [staging script](scripts/build-windows-preview.sh) and matched both candidates. An independent PE parse checked the staged executable, entry point, resources and imports. It found 182 named imports in 19 DLLs and API sets, with no ordinal, bound or delay imports. The new imports are `CoCreateInstance`, `CoTaskMemFree`, `SHCreateItemFromParsingName`, `PeekMessageW` and `WaitMessage`. The legacy `GetSaveFileNameW` import is absent. The only Winsock import is `closesocket`. The preview uses native text controls and does not fetch documents, images or URLs.
 
-To reproduce on macOS arm64 with Xcode Command Line Tools (tested with Apple Clang 21.0.0), place the original [Blood 0.0.23 archive](https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-macos-arm64.tar.gz) and [Zig 0.17.1 archive](https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz) in `.tools/preview/`. Run `bash scripts/build-windows-preview.sh`. It verifies both archives, extracts fresh tools, isolates caches, retargets Windows IR for MinGW, embeds the resources and checks the output digest before staging. Source or compiler changes can invalidate the pin. The [Windows build](scripts/build-windows.ps1) uses the MSVC target and Windows SDK, so its output is a separate build.
+To reproduce on macOS arm64 with Xcode Command Line Tools (tested with Apple Clang 21.0.0), place the original [Blood 0.0.23 archive](https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-macos-arm64.tar.gz) and [Zig 0.17.1 archive](https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz) in `.tools/preview/`. For the current revision use the current pinned digest in the script (not the historical table). Run `bash scripts/build-windows-preview.sh`. It verifies both archives, extracts fresh tools, isolates caches, retargets Windows IR for MinGW, embeds the resources and checks the output digest before staging. Source or compiler changes can invalidate the pin. The [Windows build](scripts/build-windows.ps1) uses the MSVC target and Windows SDK, so its output is a separate build.
 
 ## Local checks
 

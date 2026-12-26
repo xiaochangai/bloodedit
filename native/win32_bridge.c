@@ -285,35 +285,20 @@ static int pop_event(Win32Bridge *st, BloodEditHostEvent *out) {
 
 /* ---------- DPI & Layout helpers ---------- */
 
-typedef BOOL (WINAPI *SetDpiCtxFn)(DPI_AWARENESS_CONTEXT);
-typedef UINT (WINAPI *GetDpiForWindowFn)(HWND);
-
+/* The supported Windows 11 baseline includes both APIs; the manifest sets
+   PerMonitorV2 for the final executable. The direct API call also covers the
+   smoke harness and any unmanifested development build. */
 static void enable_per_monitor_dpi(void) {
 #ifdef DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
-    HMODULE u32 = GetModuleHandleW(L"user32.dll");
-    if (u32 != NULL) {
-        SetDpiCtxFn fn = (SetDpiCtxFn)GetProcAddress(u32, "SetProcessDpiAwarenessContext");
-        if (fn != NULL) {
-            fn(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            return;
-        }
-    }
+    (void)SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+#else
+    (void)SetProcessDPIAware();
 #endif
-    SetProcessDPIAware();
 }
 
 static UINT query_window_dpi(HWND hwnd) {
-    HMODULE u32 = GetModuleHandleW(L"user32.dll");
-    if (u32 != NULL) {
-        GetDpiForWindowFn fn = (GetDpiForWindowFn)GetProcAddress(u32, "GetDpiForWindow");
-        if (fn != NULL && hwnd != NULL) {
-            UINT d = fn(hwnd);
-            if (d >= 72) {
-                return d;
-            }
-        }
-    }
-    return 96;
+    UINT dpi = hwnd != NULL ? GetDpiForWindow(hwnd) : 0;
+    return dpi >= 72 ? dpi : 96;
 }
 
 static int scale_px(UINT dpi, int px_at_96) {
