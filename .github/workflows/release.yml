@@ -1,0 +1,81 @@
+name: Build Windows EXE and release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Check version and build/test native Windows x64
+        shell: pwsh
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $package = Get-Content -Raw package.blood
+          if ($package -notmatch '(?m)^\s*version:\s*"([0-9]+\.[0-9]+\.[0-9]+)"') { throw 'Missing package version' }
+          $version = $Matches[1]
+          if ($env:REF_TYPE -eq 'tag' -and $env:REF_NAME -ne "v$version") { throw 'Tag must match package version' }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Missing Visual Studio C++ tools' }
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          .\scripts\setup-windows.ps1
+          .\scripts\test-windows.ps1 -Release
+          .\scripts\build-windows.ps1
+          .\scripts\prepare-release.ps1 -ExePath dist\bloodedit.exe -OutDir dist\release -Version $version
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bloodedit-release-exe
+          path: |
+            dist/release/BloodEdit-windows-x64.exe
+            dist/release/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: bloodedit-release-exe
+          path: release
+      - name: Verify and publish standalone executable
+        shell: bash
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(find . -maxdepth 1 -type f | wc -l)" -eq 2 ]]
+          sha256sum --check --strict SHA256SUMS.txt
+          cat > ../notes.md <<'EOF'
+          Experimental unsigned Windows x64 preview. Download the EXE directly; no installation or ZIP is required.
+          Windows Server CI built the native executable and ran automated tests. Interactive Windows 11 desktop verification is still pending. Use disposable sample files and keep security protections enabled.
+          Verify the SHA-256 using SHA256SUMS.txt. The executable contains full project and Blood toolchain licensing notices in PE resources. See the repository LICENSE and LICENSE-MIT-legacy.
+          Windows x64 实验预览版：直接下载 EXE，无需安装或解压。未签名；Windows 11 实机交互仍待验收。请保留系统安全保护并仅使用测试文件。SHA256SUMS.txt 提供校验值。
+          EOF
+          gh release create "$TAG" BloodEdit-windows-x64.exe SHA256SUMS.txt --verify-tag --prerelease --title "BloodEdit $TAG (experimental Windows preview)" --notes-file ../notes.md

@@ -11,9 +11,9 @@ BloodEdit 是一款面向 Windows 11 x64 的轻量原生 TXT 与 Markdown 编辑
 
 ## Try it · 试用
 
-If you have `bloodedit-0.2.2-windows-x64-preview.exe`, use a Windows 11 x64 machine with an x86-64-v3 CPU. Compare the SHA-256 with the [recorded hash](VERIFICATION.md) before launching. No installer is required. If the file is unavailable, build from source below.
+Download the native single-file EXE from [GitHub Releases](https://github.com/xiaochangai/bloodedit/releases) when available and compare its SHA-256 with the release checksum. For the earlier cross-built preview `bloodedit-0.2.2-windows-x64-preview.exe`, use a Windows 11 x64 machine with an x86-64-v3 CPU. Compare the SHA-256 with the [recorded hash](VERIFICATION.md) before launching. No installer is required. If the file is unavailable, build from source below.
 
-如已取得上述实验版单文件程序，请在支持 x86-64-v3 的 Windows 11 x64 设备上核对 SHA-256，确认一致后双击运行，无需安装。也可按下方步骤自行构建。
+可在 [GitHub Releases](https://github.com/xiaochangai/bloodedit/releases) 下载正式构建流程生成的单文件 EXE（发布后可见），并与发布页 SHA256SUMS.txt 核对哈希。如已取得此前交叉编译的实验版单文件程序，请在支持 x86-64-v3 的 Windows 11 x64 设备上核对 SHA-256，确认一致后双击运行，无需安装。也可按下方步骤自行构建。
 
 ```powershell
 Get-FileHash .\bloodedit-0.2.2-windows-x64-preview.exe -Algorithm SHA256
@@ -47,9 +47,9 @@ Use a short NTFS checkout path. From the VS 2022 **x64 Native Tools Command Prom
 .\dist\bloodedit.exe
 ```
 
-Setup downloads and verifies Blood 0.0.23 once into `.tools\windows`. For offline setup use `-ArchivePath .\blood-0.0.23-windows-x86_64.zip`. Tests briefly open native windows. The [manual CI workflow](.github/workflows/ci.yml) has no publish step.
+Setup downloads and verifies Blood 0.0.23 once into `.tools\windows`. For offline setup use `-ArchivePath .\blood-0.0.23-windows-x86_64.zip`. Tests briefly open native windows. The [manual verification workflow](.github/workflows/ci.yml) has no publish step. The separate [release workflow](.github/workflows/release.yml) can be run manually for verification; pushing a matching version tag builds and tests the Windows x64 EXE before publishing an experimental prerelease with the EXE and SHA-256 checksum (no custom ZIP).
 
-首次运行 setup 会下载、校验并在项目内解压 Blood 0.0.23。离线时可指定上述压缩包。测试会短暂打开原生窗口。CI 仅手动触发，不发布产物。
+首次运行 setup 会下载、校验并在项目内解压 Blood 0.0.23。离线时可指定上述压缩包。测试会短暂打开原生窗口。原验证 CI 仅手动触发，不发版。独立的[发布流程](.github/workflows/release.yml)支持手动验证；推送与项目版本一致的标签后，必须通过 Windows x64 编译和测试，才会发布单文件 EXE 实验预览版及 SHA-256 校验值（不额外打 ZIP）。
 
 ## Thanks · 致谢
 
