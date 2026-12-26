@@ -205,9 +205,33 @@ static void check_priority(Win32Bridge *st) {
     assert(KillTimer(st->hwnd, MD_TIMER) || st->pending_render);
 }
 
+/* Only synthetic test strings are printed; preserve the strict assertion. */
+static void assert_literal(const char *case_name, int rich, const wchar_t *actual, const wchar_t *expected) {
+    if (!actual || wcscmp(actual, expected)) {
+        fprintf(stderr, "%s (rich=%d) text mismatch\n", case_name, rich);
+        if (actual) {
+            fprintf(stderr, "actual UTF-16:");
+            for (size_t n = 0; actual[n] && n < 80; ++n)
+                fprintf(stderr, " %04x", (unsigned)actual[n]);
+            fprintf(stderr, "\n");
+        } else fprintf(stderr, "actual: null\n");
+        fprintf(stderr, "expected UTF-16:");
+        for (size_t n = 0; expected[n] && n < 80; ++n)
+            fprintf(stderr, " %04x", (unsigned)expected[n]);
+        fprintf(stderr, "\n");
+        fflush(stderr);
+    }
+    assert(actual && !wcscmp(actual, expected));
+}
+
 static void exercise(uint64_t h, int rich) {
     Win32Bridge *st = (Win32Bridge *)(uintptr_t)h;
     st->use_richedit = rich;
+    const uint8_t literal_source[] = u8"{\\rtf1 <script>中😀}";
+    assert(bloodedit_host_set_editor_text(h, literal_source, sizeof(literal_source) - 1, 0, 0));
+    wchar_t *literal_readback = read_wide(st->hEdit, rich);
+    assert_literal("source RTF signature", rich, literal_readback, L"{\\rtf1 <script>中😀}");
+    free(literal_readback);
     const uint8_t text[] = u8"中\n😀\n\n尾\n";
     uint64_t start = rich ? 2 : 3;
     assert(bloodedit_host_set_editor_text(h, text, sizeof(text) - 1, start, start + 2));
@@ -256,7 +280,7 @@ static void exercise(uint64_t h, int rich) {
     read_control_selection(st, &s, &e);
     assert(s == start && e == start + 2);
     wchar_t *rendered = read_wide(st->preview, st->preview_rich);
-    assert(rendered && !wcscmp(rendered, rich ? L"中\r😀\r\r尾\r" : L"中\r\n😀\r\n\r\n尾\r\n"));
+    assert_literal("preview emoji and line breaks", rich, rendered, rich ? L"中\r😀\r\r尾\r" : L"中\r\n😀\r\n\r\n尾\r\n");
     free(rendered);
     if (rich) {
         ITextDocument *doc = text_document(st->hEdit);
@@ -281,7 +305,7 @@ static void exercise(uint64_t h, int rich) {
     const wchar_t literal[] = L"{\\rtf1 <script>![x](../../file)[x](https://example.invalid)}";
     preview_text(st, literal, NULL, 0);
     rendered = read_wide(st->preview, st->preview_rich);
-    assert(rendered && !wcscmp(rendered, literal));
+    assert_literal("preview RTF signature", rich, rendered, literal);
     free(rendered);
     bloodedit_host_render(h, NULL, 0, styles, 1);
     assert(!st->colored && !st->pending_text);

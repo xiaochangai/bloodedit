@@ -378,6 +378,37 @@ static void layout_children(Win32Bridge *st) {
     SendMessageW(st->hStatus, SB_SETPARTS, 4, (LPARAM)parts);
 }
 
+/* Explicit plain Unicode streaming: unlike auto-detecting RichEdit text-set
+   messages, SF_TEXT never requests the RTF reader. No clipboard or file I/O. */
+typedef struct PlainTextStream {
+    const uint8_t *next;
+    size_t remaining;
+} PlainTextStream;
+
+static DWORD CALLBACK read_plain_stream(DWORD_PTR cookie, LPBYTE buffer, LONG capacity, LONG *copied) {
+    PlainTextStream *stream = (PlainTextStream *)(uintptr_t)cookie;
+    *copied = 0;
+    if (!stream->remaining) return 0;
+    if (capacity < (LONG)sizeof(wchar_t)) return ERROR_INSUFFICIENT_BUFFER;
+    size_t n = (size_t)capacity - (size_t)capacity % sizeof(wchar_t);
+    if (n > stream->remaining) n = stream->remaining;
+    memcpy(buffer, stream->next, n);
+    stream->next += n;
+    stream->remaining -= n;
+    *copied = (LONG)n;
+    return 0;
+}
+
+static int set_literal_text(HWND edit, int rich, const wchar_t *text) {
+    if (!rich) return SetWindowTextW(edit, text) != 0;
+    PlainTextStream input = { (const uint8_t *)text, wcslen(text) * sizeof(wchar_t) };
+    EDITSTREAM stream = { (DWORD_PTR)(uintptr_t)&input, 0, read_plain_stream };
+    SendMessageW(edit, EM_STREAMIN, SF_TEXT | SF_UNICODE, (LPARAM)&stream);
+    return stream.dwError == 0 && input.remaining == 0;
+}
+
+static wchar_t *read_wide(HWND edit, int rich);
+
 #include "markdown_view.h"
 #include "language.h"
 
@@ -1134,14 +1165,9 @@ int32_t bloodedit_host_set_editor_text(
     if (!wide) return 0;
     st->suppress_change++;
     HWND next = create_editor(st);
-    if (next) {
-        if (st->use_richedit) {
-            SendMessageW(next, EM_REPLACESEL, FALSE, (LPARAM)wide);
-            SendMessageW(next, EM_SETMODIFY, FALSE, 0);
-        }
-        else SetWindowTextW(next, wide);
-    }
-    wchar_t *check = next ? read_wide(next, st->use_richedit) : NULL;
+    int loaded = next && set_literal_text(next, st->use_richedit, wide);
+    if (loaded && st->use_richedit) SendMessageW(next, EM_SETMODIFY, FALSE, 0);
+    wchar_t *check = loaded ? read_wide(next, st->use_richedit) : NULL;
     int ok = check && wcscmp(wide, check) == 0;
     free(check);
     free(wide);

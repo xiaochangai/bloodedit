@@ -90,14 +90,24 @@ static void format_runs(HWND edit, const uint8_t *styles, LONG n, int preview) {
     ITextDocument_Release(doc);
 }
 
-/* EM_REPLACESEL always receives literal UTF-16, including a leading RTF signature. */
+/* Insert literal UTF-16 using explicit plain streaming and verify exact text. */
 static void preview_text(Win32Bridge *st, const wchar_t *text, const uint8_t *styles, LONG n) {
     HWND view = st->preview;
     LONG first = (LONG)SendMessageW(view, EM_GETFIRSTVISIBLELINE, 0, 0);
     SendMessageW(view, WM_SETREDRAW, FALSE, 0);
     SendMessageW(view, EM_SETREADONLY, FALSE, 0);
-    SendMessageW(view, EM_SETSEL, 0, -1);
-    SendMessageW(view, EM_REPLACESEL, FALSE, (LPARAM)text);
+    int loaded = set_literal_text(view, st->preview_rich, text);
+    wchar_t *actual = loaded ? read_wide(view, st->preview_rich) : NULL;
+    int exact = actual && wcscmp(actual, text) == 0;
+    free(actual);
+    if (!exact) {
+        // Never display a truncated or transformed document as if it were valid.
+        const wchar_t *warning = st->zh ? L"无法读取完整预览，预览已暂停。" :
+            L"Preview paused (could not preserve literal text).";
+        (void)set_literal_text(view, st->preview_rich, warning);
+        styles = NULL;
+        n = 0;
+    }
     if (st->preview_rich) format_runs(view, styles, n, 1);
     SendMessageW(view, EM_SETSEL, 0, 0);
     SendMessageW(view, EM_SETREADONLY, TRUE, 0);

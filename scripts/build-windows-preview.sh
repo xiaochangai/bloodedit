@@ -61,7 +61,7 @@ grep -E '^Magic +020b.*PE32\+' headers.txt
 grep -E '^Subsystem +00000002.*Windows GUI' headers.txt
 grep -E '^Entry d 0+ 0+ Delay Import Directory' headers.txt
 grep 'DLL Name:' headers.txt
-echo "c1ce3f6fd88975988525ce07612714e827c737911179c7eb676bd91c37ac1021  preview.exe" | shasum -a 256 -c -
+echo "89cd83aaf7ee99fbff599e271a3b5a00eee97e9c6d2b5e206ed30fbb8d64f0f0  preview.exe" | shasum -a 256 -c -
 cd "$root"
 mkdir -p dist
 out=dist/bloodedit-0.2.2-windows-x64-preview.exe
