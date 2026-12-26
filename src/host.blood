@@ -1,0 +1,363 @@
+namespace bloodedit.host
+
+pub const EV_NONE: u32 = 0
+pub const EV_QUIT: u32 = 1
+pub const EV_CLOSE_REQ: u32 = 2
+pub const EV_TEXT_CHANGED: u32 = 3
+pub const EV_SEL_CHANGED: u32 = 4
+pub const EV_CMD_NEW: u32 = 10
+pub const EV_CMD_OPEN: u32 = 11
+pub const EV_CMD_SAVE: u32 = 12
+pub const EV_CMD_SAVE_AS: u32 = 13
+pub const EV_CMD_UNDO: u32 = 14
+pub const EV_CMD_REDO: u32 = 15
+pub const EV_CMD_FIND: u32 = 16
+pub const EV_CMD_REPLACE: u32 = 17
+pub const EV_CMD_FIND_NEXT: u32 = 18
+pub const EV_CMD_FIND_PREV: u32 = 19
+pub const EV_CMD_EOL_CRLF: u32 = 20
+pub const EV_CMD_EOL_LF: u32 = 21
+pub const EV_CMD_TOGGLE_BOM: u32 = 22
+pub const EV_CMD_TOGGLE_WRAP: u32 = 23
+pub const EV_CMD_ABOUT: u32 = 24
+pub const EV_CMD_EOL_CR: u32 = 25
+pub const EV_FIND_SUBMIT: u32 = 30
+pub const EV_REPLACE_ONE: u32 = 31
+pub const EV_REPLACE_ALL: u32 = 32
+pub const EV_DROP_FILE: u32 = 40
+pub const EV_LANGUAGE: u32 = 41
+pub const EV_RENDER: u32 = 42
+
+pub const LANGUAGE_CHINESE: u32 = 1
+pub const LANGUAGE_SAVE_FAILED: u32 = 2
+
+pub const FIND_FLAG_MATCH_CASE: u32 = 1
+pub const FIND_FLAG_BACKWARD: u32 = 2
+
+pub const CONFIRM_CANCEL: i32 = 0
+pub const CONFIRM_YES: i32 = 1
+pub const CONFIRM_NO: i32 = 2
+
+pub const CAP_NATIVE_UI: u32 = 1
+pub const CAP_CRLF_INDICES: u32 = 2
+pub const CAP_CHINESE: u32 = 4
+
+pub const DIALOG_PATH_CAP: u64 = 32_768
+
+@repr(C)
+@derive(Copy, Eq)
+pub struct RawHostEvent {
+    pub kind: u32 = 0
+    pub flags: u32 = 0
+    pub sel_start: u64 = 0
+    pub sel_end: u64 = 0
+}
+
+@repr(C)
+@derive(Copy, Eq)
+pub struct OutLen {
+    pub len: u64 = 0
+}
+
+/// Native platform capabilities reported by the host bridge.
+@derive(Copy, Eq, Show)
+pub struct HostCaps {
+    pub chinese: bool = false
+    pub native_ui: bool = false
+    pub crlf_indices: bool = false
+}
+
+/// User response to the unsaved-changes confirmation dialog.
+@derive(Copy, Eq, Show)
+pub enum ConfirmChoice {
+    Yes
+    No
+    Cancel
+}
+
+/// Semantic UI events delivered from the host window loop into Blood.
+@derive(Eq, Show)
+pub enum HostEvent {
+    Quit
+    Language { chinese: bool, save_failed: bool }
+    Render
+    SnapshotFailed
+    Ignored
+    CloseRequested
+    TextChanged { text: str, sel_start_u16: u64, sel_end_u16: u64 }
+    SelectionChanged { sel_start_u16: u64, sel_end_u16: u64 }
+    CmdNew
+    CmdOpen
+    CmdSave
+    CmdSaveAs
+    CmdUndo
+    CmdRedo
+    CmdFind
+    CmdReplace
+    CmdFindNext
+    CmdFindPrev
+    CmdSetLineEnding { eol: bloodedit.line_ending.LineEnding }
+    CmdToggleBom
+    CmdToggleWrap
+    CmdAbout
+    FindSubmit { query: str, match_case: bool, backward: bool }
+    ReplaceOne { query: str, replacement: str, match_case: bool }
+    ReplaceAll { query: str, replacement: str, match_case: bool }
+    DropFile { path: str }
+}
+
+/// Low-level C ABI bridge implemented by `native/win32_bridge.c` on Windows
+/// and `native/host_stub.c` on non-Windows hosts.
+pub extern service NativeBridge {
+    fn mode(handle: u64, path: [u8], new_document: i32) = "bloodedit_host_mode"
+    fn render(handle: u64, text: [u8], styles: [u8]) = "bloodedit_host_render"
+    fn create(title: [u8], width: i32, height: i32) -> u64 = "bloodedit_host_create"
+    fn destroy(handle: u64) = "bloodedit_host_destroy"
+    fn caps(handle: u64) -> u32 = "bloodedit_host_caps"
+    fn wait_event(handle: u64, mut out_ev: RawHostEvent) -> i32 = "bloodedit_host_wait_event"
+    fn set_title(handle: u64, title: [u8]) = "bloodedit_host_set_title"
+    fn set_status(handle: u64, p0: [u8], p1: [u8], p2: [u8], p3: [u8]) = "bloodedit_host_set_status"
+    fn set_editor_text(handle: u64, text: [u8], sel_start: u64, sel_end: u64) -> i32 = "bloodedit_host_set_editor_text"
+    fn set_selection(handle: u64, sel_start: u64, sel_end: u64) = "bloodedit_host_set_selection"
+    fn get_editor_text_len(handle: u64) -> u64 = "bloodedit_host_get_editor_text_len"
+    fn get_editor_text(handle: u64, mut buf: [u8]) -> u64 = "bloodedit_host_get_editor_text"
+    fn get_payload_len(handle: u64, slot: u32) -> u64 = "bloodedit_host_get_payload_len"
+    fn get_payload(handle: u64, slot: u32, mut buf: [u8]) -> u64 = "bloodedit_host_get_payload"
+    fn update_menu_state(handle: u64, can_undo: i32, can_redo: i32, eol_mode: i32, has_bom: i32, word_wrap: i32, dirty: i32) = "bloodedit_host_update_menu_state"
+    fn set_word_wrap(handle: u64, enabled: i32) = "bloodedit_host_set_word_wrap"
+    fn open_find_dialog(handle: u64, replace_mode: i32, query: [u8]) = "bloodedit_host_open_find_dialog"
+    fn dialog_open_file(handle: u64, mut buf: [u8], mut out_len: OutLen) -> i32 = "bloodedit_host_dialog_open_file"
+    fn dialog_save_file(handle: u64, def_name: [u8], mut buf: [u8], mut out_len: OutLen) -> i32 = "bloodedit_host_dialog_save_file"
+    fn confirm_discard(handle: u64, title: [u8], msg: [u8]) -> i32 = "bloodedit_host_confirm_discard"
+    fn show_message(handle: u64, is_error: i32, title: [u8], msg: [u8]) = "bloodedit_host_show_message"
+}
+
+/// High-level editor UI host service, swappable in Blood tests with an in-memory layer.
+pub service EditorHost {
+    fn mode(path: str, new_document: bool)
+    fn render(text: str, limited: bool)
+    fn caps() -> HostCaps
+    fn wait_event() -> HostEvent
+    fn set_title(title: str)
+    fn set_status(p0: str, p1: str, p2: str, p3: str)
+    fn set_editor_text(text: str, sel_start_u16: u64, sel_end_u16: u64) -> bool
+    fn set_selection(sel_start_u16: u64, sel_end_u16: u64)
+    fn update_menu_state(can_undo: bool, can_redo: bool, eol: bloodedit.line_ending.LineEnding, has_bom: bool, word_wrap: bool, dirty: bool, mixed: bool)
+    fn set_word_wrap(enabled: bool)
+    fn open_find_dialog(replace_mode: bool, initial_query: str)
+    fn dialog_open_file() -> Option<str>
+    fn dialog_save_file(default_name: str) -> Option<str>
+    fn confirm_discard(title: str, message: str) -> ConfirmChoice
+    fn show_message(is_error: bool, title: str, message: str)
+}
+
+/// UINT64_MAX signals a failed conversion. A short copy must never become an edit.
+pub fn read_editor_text(handle: u64) -> Option<str> needs { NativeBridge } {
+    let n = NativeBridge.get_editor_text_len(handle)
+    if n == std.u64.MAX { return .None }
+    if n == 0 { return .Some("") }
+    let buf = std.bytes.Bytes.zeroed(n)
+    let dst = buf.slice_mut(0, n)
+    if NativeBridge.get_editor_text(handle, mut dst) != n { return .None }
+    let .Some(raw) = (try buf.to_str()).ok() else { return .None }
+    .Some(bloodedit.line_ending.normalize_to_lf(raw))
+}
+
+priv fn read_payload(handle: u64, slot: u32) -> Option<str> needs { NativeBridge } {
+    let n = NativeBridge.get_payload_len(handle, slot)
+    if n == 0 { return .Some("") }
+    let buf = std.bytes.Bytes.zeroed(n)
+    let dst = buf.slice_mut(0, n)
+    if NativeBridge.get_payload(handle, slot, mut dst) != n { return .None }
+    (try buf.to_str()).ok()
+}
+
+priv fn bool_i32(v: bool) -> i32 {
+    if v { 1 } else { 0 }
+}
+
+/// Native Win32 bridge layer wiring `EditorHost` to `NativeBridge`.
+pub layer EditorHost.Native(handle: u64): EditorHost needs { NativeBridge } {
+    fn mode(path: str, new_document: bool) {
+        NativeBridge.mode(handle, path, bool_i32(new_document))
+    }
+
+    fn render(text: str, limited: bool) {
+        if limited {
+            NativeBridge.render(handle, "", [0])
+            return
+        }
+        let styles = bloodedit.markdown.tokenize(text)
+        NativeBridge.render(handle, text, styles)
+    }
+
+    fn caps() -> HostCaps {
+        let bits = NativeBridge.caps(handle)
+        HostCaps {
+            chinese: (bits & CAP_CHINESE) != 0,
+            native_ui: (bits & CAP_NATIVE_UI) != 0,
+            crlf_indices: (bits & CAP_CRLF_INDICES) != 0,
+        }
+    }
+
+    fn wait_event() -> HostEvent {
+        let raw = RawHostEvent {}
+        let ok = NativeBridge.wait_event(handle, mut raw)
+        if ok == 0 || raw.kind == EV_QUIT {
+            return .Quit
+        }
+        match raw.kind {
+            EV_LANGUAGE => .Language {
+                chinese: (raw.flags & LANGUAGE_CHINESE) != 0,
+                save_failed: (raw.flags & LANGUAGE_SAVE_FAILED) != 0,
+            }
+            EV_RENDER => .Render
+            EV_CLOSE_REQ => .CloseRequested
+            EV_TEXT_CHANGED => {
+                let .Some(text) = read_editor_text(handle) else { return .SnapshotFailed }
+                .TextChanged { text, sel_start_u16: raw.sel_start, sel_end_u16: raw.sel_end }
+            }
+            EV_SEL_CHANGED => .SelectionChanged { sel_start_u16: raw.sel_start, sel_end_u16: raw.sel_end }
+            EV_CMD_NEW => .CmdNew
+            EV_CMD_OPEN => .CmdOpen
+            EV_CMD_SAVE => .CmdSave
+            EV_CMD_SAVE_AS => .CmdSaveAs
+            EV_CMD_UNDO => .CmdUndo
+            EV_CMD_REDO => .CmdRedo
+            EV_CMD_FIND => .CmdFind
+            EV_CMD_REPLACE => .CmdReplace
+            EV_CMD_FIND_NEXT => .CmdFindNext
+            EV_CMD_FIND_PREV => .CmdFindPrev
+            EV_CMD_EOL_CRLF => .CmdSetLineEnding { eol: .Crlf }
+            EV_CMD_EOL_LF => .CmdSetLineEnding { eol: .Lf }
+            EV_CMD_EOL_CR => .CmdSetLineEnding { eol: .Cr }
+            EV_CMD_TOGGLE_BOM => .CmdToggleBom
+            EV_CMD_TOGGLE_WRAP => .CmdToggleWrap
+            EV_CMD_ABOUT => .CmdAbout
+            EV_FIND_SUBMIT => {
+                let .Some(query) = read_payload(handle, 0) else { return .Ignored }
+                .FindSubmit {
+                    query,
+                    match_case: (raw.flags & FIND_FLAG_MATCH_CASE) != 0,
+                    backward: (raw.flags & FIND_FLAG_BACKWARD) != 0,
+                }
+            }
+            EV_REPLACE_ONE => {
+                let .Some(query) = read_payload(handle, 0) else { return .Ignored }
+                let .Some(replacement) = read_payload(handle, 1) else { return .Ignored }
+                .ReplaceOne {
+                    query,
+                    replacement,
+                    match_case: (raw.flags & FIND_FLAG_MATCH_CASE) != 0,
+                }
+            }
+            EV_REPLACE_ALL => {
+                let .Some(query) = read_payload(handle, 0) else { return .Ignored }
+                let .Some(replacement) = read_payload(handle, 1) else { return .Ignored }
+                .ReplaceAll {
+                    query,
+                    replacement,
+                    match_case: (raw.flags & FIND_FLAG_MATCH_CASE) != 0,
+                }
+            }
+            EV_DROP_FILE => {
+                let .Some(path) = read_payload(handle, 0) else { return .Ignored }
+                .DropFile { path }
+            }
+            _ => .Ignored
+        }
+    }
+
+    fn set_title(title: str) {
+        NativeBridge.set_title(handle, title)
+    }
+
+    fn set_status(p0: str, p1: str, p2: str, p3: str) {
+        NativeBridge.set_status(handle, p0, p1, p2, p3)
+    }
+
+    fn set_editor_text(text: str, sel_start_u16: u64, sel_end_u16: u64) -> bool {
+        NativeBridge.set_editor_text(handle, text, sel_start_u16, sel_end_u16) != 0
+    }
+
+    fn set_selection(sel_start_u16: u64, sel_end_u16: u64) {
+        NativeBridge.set_selection(handle, sel_start_u16, sel_end_u16)
+    }
+
+    fn update_menu_state(
+        can_undo: bool,
+        can_redo: bool,
+        eol: bloodedit.line_ending.LineEnding,
+        has_bom: bool,
+        word_wrap: bool,
+        dirty: bool,
+        mixed: bool,
+    ) {
+        let eol_mode: i32 = match eol {
+            .Lf => 0
+            .Crlf => 1
+            .Cr => 2
+        }
+        NativeBridge.update_menu_state(
+            handle,
+            bool_i32(can_undo),
+            bool_i32(can_redo),
+            if mixed { -1 } else { eol_mode },
+            bool_i32(has_bom),
+            bool_i32(word_wrap),
+            bool_i32(dirty),
+        )
+    }
+
+    fn set_word_wrap(enabled: bool) {
+        NativeBridge.set_word_wrap(handle, bool_i32(enabled))
+    }
+
+    fn open_find_dialog(replace_mode: bool, initial_query: str) {
+        NativeBridge.open_find_dialog(handle, bool_i32(replace_mode), initial_query)
+    }
+
+    fn dialog_open_file() -> Option<str> {
+        let buf = std.bytes.Bytes.zeroed(DIALOG_PATH_CAP)
+        let dst = buf.slice_mut(0, DIALOG_PATH_CAP)
+        let out_len = OutLen {}
+        let ok = NativeBridge.dialog_open_file(handle, mut dst, mut out_len)
+        if ok == 0 || out_len.len == 0 {
+            return .None
+        }
+        if out_len.len > DIALOG_PATH_CAP { return .None }
+        (try std.text.from_utf8_slice(buf.view_range(0, out_len.len))).ok()
+    }
+
+    fn dialog_save_file(default_name: str) -> Option<str> {
+        let buf = std.bytes.Bytes.zeroed(DIALOG_PATH_CAP)
+        let dst = buf.slice_mut(0, DIALOG_PATH_CAP)
+        let out_len = OutLen {}
+        let ok = NativeBridge.dialog_save_file(
+            handle,
+            default_name,
+            mut dst,
+            mut out_len,
+        )
+        if ok == 0 || out_len.len == 0 {
+            return .None
+        }
+        if out_len.len > DIALOG_PATH_CAP { return .None }
+        (try std.text.from_utf8_slice(buf.view_range(0, out_len.len))).ok()
+    }
+
+    fn confirm_discard(title: str, message: str) -> ConfirmChoice {
+        let code = NativeBridge.confirm_discard(handle, title, message)
+        if code == CONFIRM_YES {
+            .Yes
+        } else if code == CONFIRM_NO {
+            .No
+        } else {
+            .Cancel
+        }
+    }
+
+    fn show_message(is_error: bool, title: str, message: str) {
+        NativeBridge.show_message(handle, bool_i32(is_error), title, message)
+    }
+}

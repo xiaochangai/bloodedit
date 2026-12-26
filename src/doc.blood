@@ -1,0 +1,244 @@
+namespace bloodedit.doc
+
+/// Structured editor document holding canonical LF UTF-8 text, metadata,
+/// selection, revision tracking, and bounded undo/redo history.
+pub struct Document {
+    priv text: str = ""
+    pub path: Option<str> = .None
+    pub line_ending: bloodedit.line_ending.LineEnding = .Crlf
+    pub has_bom: bool = false
+    pub selection: bloodedit.unicode.Selection = bloodedit.unicode.Selection {}
+    priv rev: u64 = 0
+    priv saved_rev: u64 = 0
+    priv next_rev: u64 = 1
+    priv saved_eol: bloodedit.line_ending.LineEnding = .Crlf
+    priv saved_bom: bool = false
+    priv saved_text: str = ""
+    priv saved_bytes: Vec<u8> = []
+    priv saved_mixed: bool = false
+    pub mixed: bool = false
+    priv history: bloodedit.history.History = bloodedit.history.History.new()
+}
+
+pub fn Document.new(default_eol: bloodedit.line_ending.LineEnding = .Crlf) -> Document {
+    Document { line_ending: default_eol, saved_eol: default_eol }
+}
+
+pub fn Document.from_loaded(
+    path: str,
+    move raw: Vec<u8>,
+    move decoded: bloodedit.line_ending.DecodedDocument,
+) -> Document {
+    Document {
+        saved_text: decoded.text.clone(),
+        text: decoded.text,
+        path: .Some(path.clone()),
+        line_ending: decoded.line_ending,
+        has_bom: decoded.has_bom,
+        selection: bloodedit.unicode.Selection.collapsed(0),
+        rev: 0,
+        saved_rev: 0,
+        next_rev: 1,
+        saved_eol: decoded.line_ending,
+        saved_bom: decoded.has_bom,
+        saved_bytes: raw,
+        saved_mixed: decoded.mixed,
+        mixed: decoded.mixed,
+        history: bloodedit.history.History.new(),
+    }
+}
+
+pub fn Document.text(d: Document) -> view str from { d } {
+    d.text
+}
+
+pub fn Document.text_cloned(d: Document) -> str {
+    d.text.clone()
+}
+
+pub fn Document.byte_len(d: Document) -> u64 {
+    d.text.len()
+}
+
+pub fn Document.rev(d: Document) -> u64 {
+    d.rev
+}
+
+pub fn Document.is_dirty(d: Document) -> bool {
+    d.has_bom != d.saved_bom || d.line_ending != d.saved_eol || d.mixed != d.saved_mixed || d.text_changed()
+}
+
+// A new history branch or manual deletion can also restore the saved content.
+priv fn Document.text_changed(d: Document) -> bool {
+    d.rev != d.saved_rev && d.text != d.saved_text
+}
+
+pub fn Document.matches_disk(d: Document, bytes: Vec<u8>) -> bool {
+    d.saved_bytes == bytes
+}
+
+pub fn Document.needs_eol_choice(d: Document) -> bool {
+    d.mixed && d.text_changed()
+}
+
+pub fn Document.can_undo(d: Document) -> bool {
+    d.history.can_undo()
+}
+
+pub fn Document.can_redo(d: Document) -> bool {
+    d.history.can_redo()
+}
+
+pub fn Document.display_name(d: Document, chinese: bool = false) -> str {
+    if d.path is .Some(p) {
+        let win_name = std.path.file_name_view_in(std.path.PathFlavor.Windows, p)
+        if win_name is .Some(name) {
+            if !name.is_empty() {
+                return name.to_owned()
+            }
+        }
+        return p.clone()
+    }
+    if chinese { "未命名" } else { "Untitled" }
+}
+
+pub fn Document.window_title(d: Document, chinese: bool = false) -> str {
+    let name = d.display_name(chinese)
+    if d.is_dirty() {
+        "*$name - BloodEdit"
+    } else {
+        "$name - BloodEdit"
+    }
+}
+
+pub fn Document.encoding_label(d: Document) -> str {
+    if d.has_bom { "UTF-8 BOM" } else { "UTF-8" }
+}
+
+pub fn Document.cursor_metrics(d: Document) -> bloodedit.unicode.CursorMetrics {
+    bloodedit.unicode.compute_cursor_metrics(d.text, d.selection)
+}
+
+pub fn Document.cursor_status_text(d: Document, chinese: bool = false) -> str {
+    let m = d.cursor_metrics()
+    if chinese {
+        if m.sel_chars > 0 { return "第 ${m.line} 行，第 ${m.col} 列（已选 ${m.sel_chars}）" }
+        return "第 ${m.line} 行，第 ${m.col} 列"
+    }
+    if m.sel_chars > 0 {
+        "Ln ${m.line}, Col ${m.col} (Sel ${m.sel_chars})"
+    } else {
+        "Ln ${m.line}, Col ${m.col}"
+    }
+}
+
+/// Apply an edited full-buffer snapshot (already normalized to canonical LF) and record a reversible delta.
+/// Returns `true` if the text actually changed.
+pub fn Document.apply_text_snapshot(
+    mut d: Document,
+    move new_text: str,
+    new_sel: bloodedit.unicode.Selection,
+) -> bool {
+    let clamped_sel = new_sel.clamp_to_str(new_text)
+    if bloodedit.history.compute_diff(d.text, new_text) is .Some(diff) {
+        let before_rev = d.rev
+        let after_rev = d.next_rev
+        d.next_rev += 1
+        let rec = bloodedit.history.EditRecord {
+            at: diff.at,
+            removed: diff.removed,
+            inserted: diff.inserted,
+            before_sel: d.selection,
+            after_sel: clamped_sel,
+            before_rev,
+            after_rev,
+        }
+        d.history.push(move rec)
+        d.text = new_text
+        d.selection = clamped_sel
+        d.rev = after_rev
+        true
+    } else {
+        d.selection = clamped_sel
+        false
+    }
+}
+
+/// Prepare a replacement without committing until the native control accepts it.
+pub fn Document.preview_replace(d: Document, start: u64, end: u64, replacement: str) -> str {
+    let s = bloodedit.unicode.clamp_char_boundary(d.text, start)
+    let e = bloodedit.unicode.clamp_char_boundary(d.text, end)
+    let lo = std.num.min(s, e)
+    let hi = std.num.max(s, e)
+    bloodedit.history.apply_splice(d.text, lo, hi - lo, replacement)
+}
+
+/// Update only the current selection (clamped to valid UTF-8 boundaries).
+pub fn Document.set_selection(mut d: Document, sel: bloodedit.unicode.Selection) {
+    d.selection = sel.clamp_to_str(d.text)
+}
+
+/// Undo the most recent edit. Returns `true` if a step was applied.
+pub fn Document.undo(mut d: Document) -> bool {
+    if d.history.undo(d.text) is .Some(step) {
+        d.text = step.text
+        d.selection = step.selection.clamp_to_str(d.text)
+        d.rev = step.rev
+        true
+    } else {
+        false
+    }
+}
+
+/// Redo the most recently undone edit. Returns `true` if a step was applied.
+pub fn Document.redo(mut d: Document) -> bool {
+    if d.history.redo(d.text) is .Some(step) {
+        d.text = step.text
+        d.selection = step.selection.clamp_to_str(d.text)
+        d.rev = step.rev
+        true
+    } else {
+        false
+    }
+}
+
+/// Change line ending mode. Marks document dirty if changed.
+pub fn Document.set_line_ending(mut d: Document, eol: bloodedit.line_ending.LineEnding) -> bool {
+    if !d.mixed && d.line_ending == eol {
+        return false
+    }
+    d.line_ending = eol
+    d.mixed = false
+    true
+}
+
+/// Toggle the UTF-8 BOM relative to the saved format.
+pub fn Document.toggle_bom(mut d: Document) {
+    d.has_bom = !d.has_bom
+}
+
+/// Mark the document as cleanly saved at `path`.
+pub fn Document.mark_saved(mut d: Document, path: str, move bytes: Vec<u8>) {
+    d.path = .Some(path.clone())
+    d.saved_rev = d.rev
+    d.saved_text = d.text.clone()
+    d.saved_eol = d.line_ending
+    d.saved_bom = d.has_bom
+    d.saved_mixed = d.mixed
+    d.saved_bytes = bytes
+}
+
+/// Encode the document bytes ready for writing to disk.
+pub fn Document.encode_bytes(d: Document) -> Vec<u8> {
+    // Mixed files retain every original separator until the user chooses a format.
+    if d.mixed && !d.text_changed() {
+        let start: u64 = if d.saved_bom { 3 } else { 0 }
+        let out = std.bytes.Bytes.with_capacity(d.saved_bytes.len() + 3)
+        if d.has_bom {
+            out.push_bytes([0xEF, 0xBB, 0xBF])
+        }
+        out.push_bytes(d.saved_bytes.view_of()[start..])
+        return out.into_vec()
+    }
+    bloodedit.line_ending.encode_utf8_document(d.text, d.line_ending, d.has_bom)
+}

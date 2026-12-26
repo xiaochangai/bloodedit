@@ -1,0 +1,28 @@
+Package {
+    name: "bloodedit"
+    version: "0.2.2"
+    toolchain: "0.0.23"
+    entry: "bloodedit.main"
+    src: "src"
+    caps: [.Fs, .Env, .Stdio]
+    ffi: Ffi {
+        symbols: ["bloodedit_host_*"]
+        windows: Link {
+            c_sources: ["native/win32_bridge.c"]
+            include_dirs: ["native"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra"]
+            libs: ["user32", "gdi32", "comctl32", "comdlg32", "shell32", "ole32", "uuid", "advapi32"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+        macos: Link {
+            c_sources: ["native/host_stub.c"]
+            include_dirs: ["native"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra"]
+        }
+        linux: Link {
+            c_sources: ["native/host_stub.c"]
+            include_dirs: ["native"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra"]
+        }
+    }
+}

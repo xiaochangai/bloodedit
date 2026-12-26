@@ -1,0 +1,205 @@
+namespace bloodedit.history
+
+/// Memory and depth limits for undo/redo history.
+@derive(Copy, Eq, Show)
+pub struct HistoryLimit {
+    pub max_entries: u64 = 256
+    pub max_bytes: u64 = 16_777_216
+}
+
+/// One reversible text edit delta between two document states.
+pub struct EditRecord {
+    pub at: u64
+    pub removed: str
+    pub inserted: str
+    pub before_sel: bloodedit.unicode.Selection
+    pub after_sel: bloodedit.unicode.Selection
+    pub before_rev: u64
+    pub after_rev: u64
+}
+
+pub fn EditRecord.byte_cost(r: EditRecord) -> u64 {
+    r.removed.len() + r.inserted.len()
+}
+
+/// Minimal byte-span diff between `old_text` and `new_text` aligned to UTF-8 scalar boundaries.
+pub struct TextDiff {
+    pub at: u64
+    pub removed: str
+    pub inserted: str
+}
+
+/// Compute a UTF-8 boundary-safe minimal diff between `old_text` and `new_text`.
+pub fn compute_diff(old_text: str, new_text: str) -> Option<TextDiff> {
+    if old_text == new_text {
+        return .None
+    }
+
+    let old_len = old_text.len()
+    let new_len = new_text.len()
+    let min_len = std.num.min(old_len, new_len)
+
+    let prefix: u64 = 0
+    while prefix < min_len && old_text.byte(prefix) == new_text.byte(prefix) {
+        prefix += 1
+    }
+    // Snap prefix back to a valid UTF-8 scalar boundary in both strings.
+    while prefix > 0 && (!old_text.is_char_boundary(prefix) || !new_text.is_char_boundary(prefix)) {
+        prefix -= 1
+    }
+
+    let old_rem = old_len - prefix
+    let new_rem = new_len - prefix
+    let max_suffix = std.num.min(old_rem, new_rem)
+
+    let suffix: u64 = 0
+    while suffix < max_suffix && old_text.byte(old_len - 1 - suffix) == new_text.byte(new_len - 1 - suffix) {
+        suffix += 1
+    }
+    while suffix > 0 && (!old_text.is_char_boundary(old_len - suffix) || !new_text.is_char_boundary(new_len - suffix)) {
+        suffix -= 1
+    }
+
+    let old_end = old_len - suffix
+    let new_end = new_len - suffix
+    let removed_view: view str = old_text[prefix..old_end]
+    let inserted_view: view str = new_text[prefix..new_end]
+
+    .Some(TextDiff {
+        at: prefix,
+        removed: removed_view.to_owned(),
+        inserted: inserted_view.to_owned(),
+    })
+}
+
+/// Splice `replacement` into `text` replacing bytes `[at .. at + remove_len)`.
+pub fn apply_splice(text: str, at: u64, remove_len: u64, replacement: str) -> str {
+    let safe_at = bloodedit.unicode.clamp_char_boundary(text, at)
+    let raw_end = if remove_len > text.len() - safe_at { text.len() } else { safe_at + remove_len }
+    let safe_end = bloodedit.unicode.clamp_char_boundary(text, raw_end)
+
+    let out = std.bytes.Bytes.with_capacity(text.len() - (safe_end - safe_at) + replacement.len())
+    let head: view str = text[..safe_at]
+    let tail: view str = text[safe_end..]
+    out.push_str(head)
+    out.push_str(replacement)
+    out.push_str(tail)
+    out.to_str() ?? text.clone()
+}
+
+/// Result of applying an undo or redo step.
+pub struct StepResult {
+    pub text: str
+    pub selection: bloodedit.unicode.Selection
+    pub rev: u64
+}
+
+/// Bounded undo/redo stack.
+pub struct History {
+    pub limit: HistoryLimit = HistoryLimit {}
+    priv undo_stack: Vec<EditRecord> = []
+    priv redo_stack: Vec<EditRecord> = []
+    priv undo_bytes: u64 = 0
+    priv redo_bytes: u64 = 0
+}
+
+pub fn History.new() -> History {
+    History.with_limit(HistoryLimit {})
+}
+
+pub fn History.with_limit(limit: HistoryLimit) -> History {
+    History { limit }
+}
+
+pub fn History.clear(mut h: History) {
+    h.undo_stack.clear()
+    h.redo_stack.clear()
+    h.undo_bytes = 0
+    h.redo_bytes = 0
+}
+
+pub fn History.can_undo(h: History) -> bool {
+    h.undo_len() > 0
+}
+
+pub fn History.can_redo(h: History) -> bool {
+    h.redo_len() > 0
+}
+
+pub fn History.undo_len(h: History) -> u64 {
+    h.undo_stack.len()
+}
+
+pub fn History.redo_len(h: History) -> u64 {
+    h.redo_stack.len()
+}
+
+/// Record a new edit and clear any pending redo branch.
+pub fn History.push(mut h: History, move rec: EditRecord) {
+    h.redo_stack.clear()
+    h.redo_bytes = 0
+
+    let cost = rec.byte_cost()
+    h.undo_bytes += cost
+    h.undo_stack.push(move rec)
+    trim_oldest(mut h.undo_stack, mut h.undo_bytes, h.limit)
+}
+
+/// Undo the most recent edit, returning the restored text, selection, and revision.
+pub fn History.undo(mut h: History, current_text: str) -> Option<StepResult> {
+    let .Some(rec) = (try h.undo_stack.pop()).ok() else { return .None }
+    let cost = rec.byte_cost()
+    h.undo_bytes = if h.undo_bytes >= cost { h.undo_bytes - cost } else { 0 }
+
+    let restored = apply_splice(current_text, rec.at, rec.inserted.len(), rec.removed)
+    let sel = rec.before_sel
+    let rev = rec.before_rev
+
+    h.redo_bytes += cost
+    h.redo_stack.push(move rec)
+    trim_oldest(mut h.redo_stack, mut h.redo_bytes, h.limit)
+
+    .Some(StepResult { text: restored, selection: sel, rev })
+}
+
+/// Redo the most recently undone edit, returning the restored text, selection, and revision.
+pub fn History.redo(mut h: History, current_text: str) -> Option<StepResult> {
+    let .Some(rec) = (try h.redo_stack.pop()).ok() else { return .None }
+    let cost = rec.byte_cost()
+    h.redo_bytes = if h.redo_bytes >= cost { h.redo_bytes - cost } else { 0 }
+
+    let restored = apply_splice(current_text, rec.at, rec.removed.len(), rec.inserted)
+    let sel = rec.after_sel
+    let rev = rec.after_rev
+
+    h.undo_bytes += cost
+    h.undo_stack.push(move rec)
+    trim_oldest(mut h.undo_stack, mut h.undo_bytes, h.limit)
+
+    .Some(StepResult { text: restored, selection: sel, rev })
+}
+
+priv fn trim_oldest(mut stack: Vec<EditRecord>, mut total_bytes: u64, limit: HistoryLimit) {
+    let drop_count: u64 = 0
+    let remaining_len = stack.len()
+    let remaining_bytes = total_bytes
+    while remaining_len > 0 && (remaining_len > limit.max_entries || remaining_bytes > limit.max_bytes) {
+        let cost = stack[drop_count].byte_cost()
+        remaining_bytes = if remaining_bytes >= cost { remaining_bytes - cost } else { 0 }
+        remaining_len -= 1
+        drop_count += 1
+    }
+    if drop_count == 0 {
+        return
+    }
+    let kept: Vec<EditRecord> = Vec.with_capacity(remaining_len)
+    let i: u64 = 0
+    for rec in move std.mem.take(mut stack) {
+        if i >= drop_count {
+            kept.push(move rec)
+        }
+        i += 1
+    }
+    stack = kept
+    total_bytes = remaining_bytes
+}

@@ -1,0 +1,1 @@
+A lightweight native TXT and Markdown editor for Windows 11 x64, written in Blood with a Win32 bridge. Live, offline split preview. · 轻量原生文本与 Markdown 编辑器，支持离线实时分栏预览。 Source-available · MITNC-1.1

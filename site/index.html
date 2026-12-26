@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="BloodEdit is a lightweight native TXT and Markdown editor for Windows 11 x64 with a live, offline split preview.">
+  <title>BloodEdit — TXT and Markdown for Windows 11</title>
+  <link rel="canonical" href="https://bloodedit.com/">
+  <link rel="alternate" hreflang="en" href="https://bloodedit.com/">
+  <link rel="alternate" hreflang="zh-Hans" href="https://bloodedit.com/zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://bloodedit.com/">
+  <link rel="icon" href="mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="./index.html"><img src="mark.svg" alt="" width="34" height="34">bloodedit.com</a>
+    <nav aria-label="Main">
+      <a href="https://github.com/xiaochangai/bloodedit/blob/main/CHANGELOG.md">Changelog</a>
+      <a class="lang" href="zh.html" lang="zh-Hans" hreflang="zh-Hans">简体中文</a>
+    </nav>
+  </header>
+  <main>
+    <section class="intro" aria-labelledby="name">
+      <div>
+        <p class="eyebrow">Windows 11 x64 <span>/</span> v0.2.2</p>
+        <h1 id="name">BloodEdit</h1>
+        <p class="lead">A lightweight native editor for plain text and Markdown. Write on the left and see your changes on the right.</p>
+        <div class="links">
+          <a class="primary" href="https://github.com/xiaochangai/bloodedit">View on GitHub <span aria-hidden="true">↗</span></a>
+          <a href="https://github.com/xiaochangai/bloodedit#readme">Build instructions</a>
+        </div>
+      </div>
+      <figure>
+        <figcaption>Markdown example</figcaption>
+        <div class="paper">
+          <div class="source">
+            <div class="label">Source</div>
+            <code><b>#</b> Field notes<br><br>After the <b>**</b>rain<b>**</b><br><br><b>-</b> Wet pavement<br><b>-</b> Cedar scent<br><br><b>&gt;</b> A quiet street.</code>
+          </div>
+          <div class="preview">
+            <div class="label">Preview</div>
+            <strong>Field notes</strong>
+            <p>After the <b>rain</b></p>
+            <ul><li>Wet pavement</li><li>Cedar scent</li></ul>
+            <blockquote>A quiet street.</blockquote>
+          </div>
+        </div>
+      </figure>
+    </section>
+    <aside>
+      <strong>Experimental build</strong>
+      <p>The unsigned Windows preview was cross-built on macOS. It hasn’t been run on Windows. Use disposable files only.</p>
+      <a href="https://github.com/xiaochangai/bloodedit/blob/main/VERIFICATION.md">Test results <span aria-hidden="true">↗</span></a>
+    </aside>
+    <section class="features" aria-label="Features">
+      <div>
+        <h2>Plain text first</h2>
+        <p>Edit one UTF-8 document at a time. Find and replace text, undo edits, and choose line endings and BOM settings.</p>
+      </div>
+      <div>
+        <h2>Offline preview</h2>
+        <p>See headings, emphasis, lists and quotes as you type. Links stay as text. The preview never fetches images.</p>
+      </div>
+      <div>
+        <h2>Built with Blood</h2>
+        <p>A compiled Blood core and a small Win32 bridge use native Windows controls. No browser engine or telemetry.</p>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <p>Thanks to <a href="https://linux.do/">LinuxDO</a> for the open-source discussions and inspiration.</p>
+    <a href="https://github.com/xiaochangai/bloodedit/blob/main/LICENSE">MITNC-1.1 · Source-available (not OSI open source)</a>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,162 @@
+namespace bloodedit.line_ending
+
+/// Line ending format preserved across file load and save.
+@derive(Copy, Eq, Show)
+pub enum LineEnding {
+    Crlf
+    Lf
+    Cr
+}
+
+pub fn LineEnding.label(e: LineEnding) -> str {
+    match e {
+        .Crlf => "CRLF"
+        .Lf => "LF"
+        .Cr => "CR"
+    }
+}
+
+pub fn LineEnding.seq(e: LineEnding) -> str {
+    match e {
+        .Crlf => "\r\n"
+        .Lf => "\n"
+        .Cr => "\r"
+    }
+}
+
+pub fn LineEnding.default_for_host() -> LineEnding {
+    if std.os.windows() { .Crlf } else { .Lf }
+}
+
+/// Decoded UTF-8 document normalized to canonical LF (`\n`) in memory.
+pub struct DecodedDocument {
+    pub text: str
+    pub line_ending: LineEnding
+    pub has_bom: bool
+    pub mixed: bool = false
+}
+
+/// Strip optional UTF-8 BOM, validate UTF-8 strictly, detect dominant line ending,
+/// and normalize all line breaks to canonical `\n`.
+pub fn decode_utf8_document(raw: [u8], default_eol: LineEnding) -> DecodedDocument fails { std.Malformed } {
+    let has_bom = raw.len() >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF
+    let start: u64 = if has_bom { 3 } else { 0 }
+    let body = raw[start..]
+    try {
+        std.bytes.validate_utf8(body)?
+    } catch {
+        std.Malformed { at } => fail std.Malformed { at: at + start }
+    }
+
+    let crlf_count: u64 = 0
+    let lf_count: u64 = 0
+    let cr_count: u64 = 0
+    let out = std.bytes.Bytes.with_capacity(body.len())
+
+    let i: u64 = 0
+    while i < body.len() {
+        let b = body[i]
+        if b == '\r' {
+            if i + 1 < body.len() && body[i + 1] == '\n' {
+                crlf_count += 1
+                out.push_byte('\n')
+                i += 2
+            } else {
+                cr_count += 1
+                out.push_byte('\n')
+                i += 1
+            }
+        } else if b == '\n' {
+            lf_count += 1
+            out.push_byte('\n')
+            i += 1
+        } else {
+            out.push_byte(b)
+            i += 1
+        }
+    }
+
+    let line_ending = detect_dominant(crlf_count, lf_count, cr_count, default_eol)
+    let text = out.to_str()?
+    let mixed = (crlf_count > 0 && (lf_count > 0 || cr_count > 0)) || (lf_count > 0 && cr_count > 0)
+    DecodedDocument { text, line_ending, has_bom, mixed }
+}
+
+priv fn detect_dominant(crlf_count: u64, lf_count: u64, cr_count: u64, default_eol: LineEnding) -> LineEnding {
+    if crlf_count == 0 && lf_count == 0 && cr_count == 0 {
+        return default_eol
+    }
+    if crlf_count >= lf_count && crlf_count >= cr_count {
+        .Crlf
+    } else if lf_count >= cr_count {
+        .Lf
+    } else {
+        .Cr
+    }
+}
+
+/// Normalize raw UTF-8 text from an OS control (`\r\n` or `\r`) to canonical `\n`.
+pub fn normalize_to_lf(src: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(src.len())
+    let i: u64 = 0
+    let n = src.len()
+    while i < n {
+        let b = src.byte(i)
+        if b == '\r' {
+            out.push_byte('\n')
+            if i + 1 < n && src.byte(i + 1) == '\n' {
+                i += 2
+            } else {
+                i += 1
+            }
+        } else {
+            out.push_byte(b)
+            i += 1
+        }
+    }
+    out.to_str() ?? src.clone()
+}
+
+/// Encode canonical LF UTF-8 text with the selected line ending and optional UTF-8 BOM.
+pub fn encode_utf8_document(text: str, eol: LineEnding, has_bom: bool) -> Vec<u8> {
+    let extra: u64 = if has_bom { 3 } else { 0 }
+    let out = std.bytes.Bytes.with_capacity(text.len() + extra)
+    if has_bom {
+        out.push_byte(0xEF)
+        out.push_byte(0xBB)
+        out.push_byte(0xBF)
+    }
+    match eol {
+        .Lf => {
+            out.push_str(text)
+        }
+        .Crlf => {
+            let i: u64 = 0
+            let n = text.len()
+            while i < n {
+                let b = text.byte(i)
+                if b == '\n' {
+                    out.push_byte('\r')
+                    out.push_byte('\n')
+                } else {
+                    out.push_byte(b)
+                }
+                i += 1
+            }
+        }
+        .Cr => {
+            let i: u64 = 0
+            let n = text.len()
+            while i < n {
+                let b = text.byte(i)
+                if b == '\n' {
+                    out.push_byte('\r')
+                } else {
+                    out.push_byte(b)
+                }
+                i += 1
+            }
+        }
+    }
+    out.into_vec()
+}

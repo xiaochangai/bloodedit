@@ -1,0 +1,448 @@
+namespace bloodedit.app
+
+/// Top-level BloodEdit editor application state owned and driven entirely by Blood.
+pub struct EditorApp {
+    pub doc: bloodedit.doc.Document = bloodedit.doc.Document.new(.Crlf)
+    pub default_eol: bloodedit.line_ending.LineEnding = .Crlf
+    pub crlf_indices: bool = false
+    pub word_wrap: bool = false
+    pub last_query: str = ""
+    pub last_match_case: bool = false
+    pub chinese: bool = false
+    priv status_zh: str = "就绪"
+    pub status_message: str = "Ready"
+    priv snapshot_failed: bool = false
+    pub should_quit: bool = false
+}
+
+pub fn EditorApp.new(default_eol: bloodedit.line_ending.LineEnding = .Crlf, crlf_indices: bool = false) -> EditorApp {
+    EditorApp {
+        doc: bloodedit.doc.Document.new(default_eol),
+        default_eol,
+        crlf_indices,
+    }
+}
+
+priv fn EditorApp.set_status(mut app: EditorApp, move en: str, move zh: str) {
+    app.status_message = en
+    app.status_zh = zh
+}
+
+/// Push title, status bar parts, and menu checkmarks to the host window.
+pub fn EditorApp.sync_chrome(app: EditorApp, new_document: bool = false) needs { bloodedit.host.EditorHost } {
+    if app.doc.path is .Some(path) {
+        bloodedit.host.EditorHost.mode(path, new_document)
+    } else {
+        bloodedit.host.EditorHost.mode("", new_document)
+    }
+    bloodedit.host.EditorHost.set_title(if app.snapshot_failed { if app.chinese { "*未读取的更改 - BloodEdit" } else { "*Unread edits - BloodEdit" } } else { app.doc.window_title(app.chinese) })
+    bloodedit.host.EditorHost.set_status(
+        if app.chinese { app.status_zh.clone() } else { app.status_message.clone() },
+        app.doc.cursor_status_text(app.chinese),
+        if app.doc.mixed { if app.chinese { "混合" } else { "Mixed" } } else { app.doc.line_ending.label() },
+        app.doc.encoding_label(),
+    )
+    bloodedit.host.EditorHost.update_menu_state(
+        app.doc.can_undo(),
+        app.doc.can_redo(),
+        app.doc.line_ending,
+        app.doc.has_bom,
+        app.word_wrap,
+        app.doc.is_dirty() || app.snapshot_failed,
+        app.doc.mixed,
+    )
+}
+
+/// The host keeps the old control intact if it cannot represent the complete buffer.
+priv fn EditorApp.display(app: EditorApp, text: str, selection: bloodedit.unicode.Selection) -> bool needs { bloodedit.host.EditorHost } {
+    let (s, e) = selection.ordered()
+    let start = bloodedit.unicode.utf8_to_utf16_offset(text, s, app.crlf_indices)
+    let end = bloodedit.unicode.utf8_to_utf16_offset(text, e, app.crlf_indices)
+    if bloodedit.host.EditorHost.set_editor_text(text, start, end) {
+        return true
+    }
+    bloodedit.host.EditorHost.show_message(true, if app.chinese { "编辑器错误 - BloodEdit" } else { "Editor Error - BloodEdit" }, if app.chinese { "无法完整显示文本。已保留原文档。" } else { "Cannot display the complete text. The previous document was kept." })
+    false
+}
+
+pub fn EditorApp.push_document_to_host(app: EditorApp) needs { bloodedit.host.EditorHost } {
+    let _ = app.display(app.doc.text(), app.doc.selection)
+    app.sync_chrome()
+}
+
+/// Push only the current selection (in UTF-16 units) to the native editor control.
+pub fn EditorApp.push_selection_to_host(app: EditorApp) needs { bloodedit.host.EditorHost } {
+    let text = app.doc.text()
+    let (s_byte, e_byte) = app.doc.selection.ordered()
+    let s_u16 = bloodedit.unicode.utf8_to_utf16_offset(text, s_byte, app.crlf_indices)
+    let e_u16 = bloodedit.unicode.utf8_to_utf16_offset(text, e_byte, app.crlf_indices)
+    bloodedit.host.EditorHost.set_selection(s_u16, e_u16)
+    app.sync_chrome()
+}
+
+/// Open a file path directly (used for CLI argument, File->Open, and drag-and-drop).
+/// Returns `true` if the file was loaded.
+pub fn EditorApp.open_path(mut app: EditorApp, path: str) -> bool needs { std.sys.Fs, bloodedit.host.EditorHost } {
+    try {
+        let loaded = bloodedit.io.load_document(path, app.default_eol)?
+        if !app.display(loaded.text(), loaded.selection) { return false }
+        app.doc = loaded
+        app.set_status("Opened ${app.doc.display_name()}", "已打开 ${app.doc.display_name()}")
+        app.sync_chrome(true)
+        true
+    } catch {
+        e => {
+            let msg = e.message(app.chinese)
+            app.set_status("Open failed", "打开失败")
+            app.sync_chrome()
+            bloodedit.host.EditorHost.show_message(true, if app.chinese { "打开错误 - BloodEdit" } else { "Open Error - BloodEdit" }, msg)
+            false
+        }
+    }
+}
+
+/// Save to current path, or prompt Save As if untitled. Returns `true` if saved.
+pub fn EditorApp.save_current(mut app: EditorApp) -> bool needs { std.sys.Fs, bloodedit.host.EditorHost } {
+    if app.doc.path is .Some(p) {
+        let target = p.clone()
+        return app.save_to_path(target)
+    }
+    app.save_as_interactive()
+}
+
+/// Prompt the user for a destination path and save the document.
+pub fn EditorApp.save_as_interactive(mut app: EditorApp) -> bool needs { std.sys.Fs, bloodedit.host.EditorHost } {
+    let default_name = if app.doc.path is .Some(path) {
+        path.clone()
+    } else {
+        if app.chinese { "未命名.txt" } else { "Untitled.txt" }
+    }
+    let .Some(chosen) = bloodedit.host.EditorHost.dialog_save_file(default_name) else {
+        return false
+    }
+    app.save_to_path(chosen)
+}
+
+/// Save to an explicit path, updating dirty status or displaying an error dialog on failure.
+pub fn EditorApp.save_to_path(mut app: EditorApp, path: str) -> bool needs { std.sys.Fs, bloodedit.host.EditorHost } {
+    try {
+        let bytes = bloodedit.io.save_document(app.doc, path)?
+        app.doc.mark_saved(path, move bytes)
+        app.set_status("Saved ${app.doc.display_name()}", "已保存 ${app.doc.display_name()}")
+        app.sync_chrome()
+        true
+    } catch {
+        e => {
+            let msg = e.message(app.chinese)
+            app.set_status("Save failed", "保存失败")
+            app.sync_chrome()
+            bloodedit.host.EditorHost.show_message(true, if app.chinese { "保存错误 - BloodEdit" } else { "Save Error - BloodEdit" }, msg)
+            false
+        }
+    }
+}
+
+/// If the document has unsaved changes, prompt Yes (Save), No (Discard), or Cancel.
+/// Returns `true` when it is safe to proceed with the destructive action.
+pub fn EditorApp.confirm_before_discard(mut app: EditorApp) -> bool needs { std.sys.Fs, bloodedit.host.EditorHost } {
+    if !app.doc.is_dirty() {
+        return true
+    }
+    let name = app.doc.display_name(app.chinese)
+    let prompt = if app.chinese { "是否保存对“$name”的更改？" } else { "Do you want to save changes to \"$name\"?" }
+    match bloodedit.host.EditorHost.confirm_discard(if app.chinese { "未保存的更改 - BloodEdit" } else { "Unsaved Changes - BloodEdit" }, prompt) {
+        .Yes => app.save_current()
+        .No => true
+        .Cancel => false
+    }
+}
+
+/// Process a single event delivered by `EditorHost`.
+pub fn EditorApp.handle_event(mut app: EditorApp, move ev: bloodedit.host.HostEvent) needs { std.sys.Fs, bloodedit.host.EditorHost } {
+    // A failed native read is neither a deletion nor permission to save a stale buffer.
+    if app.snapshot_failed {
+        match ev {
+            .Language { .. } | .TextChanged { .. } | .Quit => ()
+            _ => return
+        }
+    }
+    match move ev {
+        .Language { chinese, save_failed } => {
+            app.chinese = chinese
+            app.sync_chrome()
+            if save_failed {
+                bloodedit.host.EditorHost.show_message(true, "BloodEdit", if chinese { "无法保存语言设置。" } else { "Could not save language preference." })
+            }
+        }
+        .Render => {
+            if app.doc.byte_len() > bloodedit.markdown.LIMIT {
+                bloodedit.host.EditorHost.render("", true)
+            } else {
+                bloodedit.host.EditorHost.render(app.doc.text_cloned(), false)
+            }
+        }
+        .Ignored => ()
+        .SnapshotFailed => {
+            app.snapshot_failed = true
+            app.set_status("Cannot read edits", "无法读取编辑内容")
+            app.sync_chrome()
+            bloodedit.host.EditorHost.show_message(true, if app.chinese { "编辑器错误 - BloodEdit" } else { "Editor Error - BloodEdit" }, if app.chinese { "无法读取完整文本。请复制内容或再次编辑以重试。暂时禁止保存和关闭。" } else { "Cannot read the complete text. Copy your work or edit again to retry. Save and close are blocked." })
+        }
+        .Quit => {
+            app.should_quit = true
+        }
+        .CloseRequested => {
+            if app.confirm_before_discard() {
+                app.should_quit = true
+            }
+        }
+        .TextChanged { text, sel_start_u16, sel_end_u16 } => {
+            let s_byte = bloodedit.unicode.utf16_to_utf8_offset(text, sel_start_u16, app.crlf_indices)
+            let e_byte = bloodedit.unicode.utf16_to_utf8_offset(text, sel_end_u16, app.crlf_indices)
+            let sel = bloodedit.unicode.Selection { anchor: s_byte, caret: e_byte }
+            let changed = app.doc.apply_text_snapshot(move text, sel)
+            if changed || app.snapshot_failed {
+                app.snapshot_failed = false
+                app.set_status(if app.doc.is_dirty() { "Modified" } else { "Ready" }, if app.doc.is_dirty() { "已修改" } else { "就绪" })
+            }
+            app.sync_chrome()
+        }
+        .SelectionChanged { sel_start_u16, sel_end_u16 } => {
+            let text = app.doc.text()
+            let s_byte = bloodedit.unicode.utf16_to_utf8_offset(text, sel_start_u16, app.crlf_indices)
+            let e_byte = bloodedit.unicode.utf16_to_utf8_offset(text, sel_end_u16, app.crlf_indices)
+            app.doc.set_selection(bloodedit.unicode.Selection { anchor: s_byte, caret: e_byte })
+            app.sync_chrome()
+        }
+        .CmdNew => {
+            if app.confirm_before_discard() {
+                if !app.display("", bloodedit.unicode.Selection.collapsed(0)) { return }
+                app.doc = bloodedit.doc.Document.new(app.default_eol)
+                app.set_status("New document", "新建文档")
+                app.sync_chrome(true)
+            }
+        }
+        .CmdOpen => {
+            if app.confirm_before_discard() {
+                if bloodedit.host.EditorHost.dialog_open_file() is .Some(path) {
+                    let _ = app.open_path(path)
+                }
+            }
+        }
+        .CmdSave => {
+            let _ = app.save_current()
+        }
+        .CmdSaveAs => {
+            let _ = app.save_as_interactive()
+        }
+        .CmdUndo => {
+            let old_sel = app.doc.selection
+            if app.doc.undo() {
+                if !app.display(app.doc.text(), app.doc.selection) {
+                    let _ = app.doc.redo()
+                    app.doc.set_selection(old_sel)
+                    return
+                }
+                app.set_status("Undid last edit", "已撤销")
+                app.sync_chrome()
+            } else {
+                app.set_status("Nothing to undo", "没有可撤销的操作")
+                app.sync_chrome()
+            }
+        }
+        .CmdRedo => {
+            let old_sel = app.doc.selection
+            if app.doc.redo() {
+                if !app.display(app.doc.text(), app.doc.selection) {
+                    let _ = app.doc.undo()
+                    app.doc.set_selection(old_sel)
+                    return
+                }
+                app.set_status("Redid edit", "已重做")
+                app.sync_chrome()
+            } else {
+                app.set_status("Nothing to redo", "没有可重做的操作")
+                app.sync_chrome()
+            }
+        }
+        .CmdFind => {
+            let initial = app.initial_find_query()
+            bloodedit.host.EditorHost.open_find_dialog(false, initial)
+        }
+        .CmdReplace => {
+            let initial = app.initial_find_query()
+            bloodedit.host.EditorHost.open_find_dialog(true, initial)
+        }
+        .CmdFindNext => {
+            if app.last_query.is_empty() {
+                let initial = app.initial_find_query()
+                bloodedit.host.EditorHost.open_find_dialog(false, initial)
+            } else {
+                let q = app.last_query.clone()
+                app.run_find(q, app.last_match_case, false)
+            }
+        }
+        .CmdFindPrev => {
+            if app.last_query.is_empty() {
+                let initial = app.initial_find_query()
+                bloodedit.host.EditorHost.open_find_dialog(false, initial)
+            } else {
+                let q = app.last_query.clone()
+                app.run_find(q, app.last_match_case, true)
+            }
+        }
+        .FindSubmit { query, match_case, backward } => {
+            app.last_query = query.clone()
+            app.last_match_case = match_case
+            app.run_find(query, match_case, backward)
+        }
+        .ReplaceOne { query, replacement, match_case } => {
+            app.last_query = query.clone()
+            app.last_match_case = match_case
+            app.run_replace_one(query, replacement, match_case)
+        }
+        .ReplaceAll { query, replacement, match_case } => {
+            app.last_query = query.clone()
+            app.last_match_case = match_case
+            app.run_replace_all(query, replacement, match_case)
+        }
+        .CmdSetLineEnding { eol } => {
+            if app.doc.set_line_ending(eol) {
+                app.set_status("Line endings set to ${eol.label()}", "换行符已设为 ${eol.label()}")
+                app.sync_chrome()
+            }
+        }
+        .CmdToggleBom => {
+            app.doc.toggle_bom()
+            app.set_status("Encoding set to ${app.doc.encoding_label()}", "编码已设为 ${app.doc.encoding_label()}")
+            app.sync_chrome()
+        }
+        .CmdToggleWrap => {
+            app.word_wrap = !app.word_wrap
+            bloodedit.host.EditorHost.set_word_wrap(app.word_wrap)
+            app.set_status(if app.word_wrap { "Word wrap enabled" } else { "Word wrap disabled" }, if app.word_wrap { "已启用自动换行" } else { "已关闭自动换行" })
+            app.sync_chrome()
+        }
+        .CmdAbout => {
+            bloodedit.host.EditorHost.show_message(
+                false,
+                if app.chinese { "关于 BloodEdit" } else { "About BloodEdit" },
+                if app.chinese { "BloodEdit 0.2.2\n适用于 Windows 11 x64 的 UTF-8 文本与 Markdown 编辑器。\nBlood 0.0.23 核心与原生 Win32 界面。\nMIT 许可。" } else { "BloodEdit 0.2.2\nLightweight UTF-8 text and Markdown editor for Windows 11 x64.\nCore written in Blood 0.0.23 with a minimal Win32 native UI bridge.\nMIT License." },
+            )
+        }
+        .DropFile { path } => {
+            if app.confirm_before_discard() {
+                let _ = app.open_path(path)
+            }
+        }
+    }
+}
+
+/// Main event loop used on Windows and in end-to-end host tests.
+pub fn run_event_loop(mut app: EditorApp, initial_path: Option<str>) needs { std.sys.Fs, bloodedit.host.EditorHost } {
+    let caps = bloodedit.host.EditorHost.caps()
+    app.chinese = caps.chinese
+    app.crlf_indices = caps.crlf_indices
+    if initial_path is .Some(p) {
+        let _ = app.open_path(p)
+    } else {
+        app.push_document_to_host()
+    }
+    while !app.should_quit {
+        let ev = bloodedit.host.EditorHost.wait_event()
+        app.handle_event(move ev)
+    }
+}
+
+priv fn EditorApp.initial_find_query(app: EditorApp) -> str {
+    let (s, e) = app.doc.selection.ordered()
+    let text = app.doc.text()
+    if s < e && e <= text.len() && text.is_char_boundary(s) && text.is_char_boundary(e) {
+        let sel_view: view str = text[s..e]
+        if !sel_view.contains("\n") && sel_view.len() <= 128 {
+            return sel_view.to_owned()
+        }
+    }
+    app.last_query.clone()
+}
+
+priv fn EditorApp.run_find(
+    mut app: EditorApp,
+    query: str,
+    match_case: bool,
+    backward: bool,
+) needs { bloodedit.host.EditorHost } {
+    if query.is_empty() {
+        return
+    }
+    let opts = bloodedit.search.SearchOptions { match_case, wrap_around: true }
+    let (sel_start, sel_end) = app.doc.selection.ordered()
+    let found = if backward {
+        bloodedit.search.find_prev(app.doc.text(), query, sel_start, opts)
+    } else {
+        bloodedit.search.find_next(app.doc.text(), query, sel_end, opts)
+    }
+    if found is .Some(m) {
+        app.doc.set_selection(bloodedit.unicode.Selection { anchor: m.start, caret: m.end })
+        app.set_status("Found \"$query\"", "已找到 \"$query\"")
+        app.push_selection_to_host()
+    } else {
+        app.set_status("Not found: \"$query\"", "未找到：\"$query\"")
+        app.sync_chrome()
+    }
+}
+
+priv fn EditorApp.run_replace_one(
+    mut app: EditorApp,
+    query: str,
+    replacement: str,
+    match_case: bool,
+) needs { bloodedit.host.EditorHost } {
+    if query.is_empty() {
+        return
+    }
+    let opts = bloodedit.search.SearchOptions { match_case, wrap_around: true }
+    let (sel_start, sel_end) = app.doc.selection.ordered()
+    if bloodedit.search.selection_matches(app.doc.text(), sel_start, sel_end, query, opts) {
+        let updated = app.doc.preview_replace(sel_start, sel_end, replacement)
+        let after = sel_start + replacement.len()
+        let sel = if bloodedit.search.find_next(updated, query, after, opts) is .Some(next_m) {
+            bloodedit.unicode.Selection { anchor: next_m.start, caret: next_m.end }
+        } else {
+            bloodedit.unicode.Selection.collapsed(after)
+        }
+        if !app.display(updated, sel) { return }
+        let _ = app.doc.apply_text_snapshot(move updated, sel)
+        app.set_status("Replaced occurrence", "已替换一处")
+        app.sync_chrome()
+    } else {
+        app.run_find(query, match_case, false)
+    }
+}
+
+priv fn EditorApp.run_replace_all(
+    mut app: EditorApp,
+    query: str,
+    replacement: str,
+    match_case: bool,
+) needs { bloodedit.host.EditorHost } {
+    if query.is_empty() {
+        return
+    }
+    let opts = bloodedit.search.SearchOptions { match_case, wrap_around: true }
+    let res = bloodedit.search.replace_all(app.doc.text_cloned(), query, replacement, opts)
+    if res.count == 0 {
+        app.set_status("Not found: \"$query\"", "未找到：\"$query\"")
+        app.sync_chrome()
+        return
+    }
+    let next_sel = if res.last_match is .Some(m) {
+        bloodedit.unicode.Selection { anchor: m.start, caret: m.end }
+    } else {
+        bloodedit.unicode.Selection.collapsed(0)
+    }
+    if !app.display(res.text, next_sel) { return }
+    let _ = app.doc.apply_text_snapshot(move res.text, next_sel)
+    app.set_status("Replaced ${res.count} occurrence(s)", "已替换 ${res.count} 处")
+    app.sync_chrome()
+}

@@ -1,0 +1,86 @@
+namespace bloodedit.io
+
+/// User-facing file I/O failure with structured reason.
+@derive(Eq, Show)
+pub enum FileError {
+    Io { path: str, detail: str }
+    InvalidUtf8 { path: str, byte_offset: u64 }
+}
+
+pub fn FileError.message(e: FileError, chinese: bool = false) -> str {
+    if chinese {
+        match e {
+            .InvalidUtf8 { path, byte_offset } => return "文件“$path”不是有效的 UTF-8（字节偏移 $byte_offset 附近）。"
+            .Io { path, detail } => {
+                if detail == "Embedded NUL bytes are unsupported. Check the file encoding." { return "文件“$path”含有空字节，请检查编码。" }
+                if detail == "Mixed line endings. Choose a line ending in Format before saving edits." { return "文件“$path”包含混合换行符。保存前请在格式菜单中选择换行符。" }
+                if detail == "The file changed on disk. Save As a different file to keep your edits." { return "磁盘上的文件“$path”已更改。请另存为其他文件以保留修改。" }
+                return "无法访问“$path”（系统错误：$detail）"
+            }
+        }
+    }
+    match e {
+        .Io { path, detail } => "Cannot access \"$path\": $detail"
+        .InvalidUtf8 { path, byte_offset } => "File \"$path\" is not valid UTF-8 (invalid byte near offset $byte_offset)."
+    }
+}
+
+/// Load a UTF-8 text file from `std.sys.Fs` into a canonical `Document`.
+/// Refuses invalid UTF-8 cleanly instead of corrupting binary files.
+pub fn load_document(
+    path: str,
+    default_eol: bloodedit.line_ending.LineEnding = .Crlf,
+) -> bloodedit.doc.Document needs { std.sys.Fs } fails { FileError } {
+    let raw = try {
+        std.sys.Fs.read(path)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            fail FileError.Io { path: path.clone(), detail: kind.message() }
+        }
+    }
+
+    let decoded = try {
+        bloodedit.line_ending.decode_utf8_document(raw, default_eol)?
+    } catch {
+        std.Malformed { at } => {
+            fail FileError.InvalidUtf8 { path: path.clone(), byte_offset: at }
+        }
+    }
+
+    // Win32 text controls use NUL termination, even with an explicit FFI length.
+    if raw.contains(0) {
+        fail FileError.Io { path: path.clone(), detail: "Embedded NUL bytes are unsupported. Check the file encoding." }
+    }
+    bloodedit.doc.Document.from_loaded(path, move raw, move decoded)
+}
+
+/// Return the exact bytes committed so the caller can advance the save point only on success.
+pub fn save_document(
+    doc: bloodedit.doc.Document,
+    path: str,
+) -> Vec<u8> needs { std.sys.Fs } fails { FileError } {
+    if doc.needs_eol_choice() {
+        fail FileError.Io { path: path.clone(), detail: "Mixed line endings. Choose a line ending in Format before saving edits." }
+    }
+    let bytes = doc.encode_bytes()
+    try {
+        // A different Save As target is covered by the native overwrite prompt.
+        // Detect intervening edits/deletion of our own file before staging a replacement.
+        if doc.path is .Some(original) {
+            if original == path {
+                let current = std.sys.Fs.read(path)?
+                if !doc.matches_disk(current) {
+                    fail FileError.Io { path: path.clone(), detail: "The file changed on disk. Save As a different file to keep your edits." }
+                }
+                if bytes == current {
+                    return bytes
+                }
+            }
+        }
+        std.sys.Fs.write_atomic(path, bytes)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail FileError.Io { path: path.clone(), detail: kind.message() }
+        e => fail e
+    }
+    bytes
+}

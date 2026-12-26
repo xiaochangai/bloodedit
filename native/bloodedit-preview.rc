@@ -1,0 +1,28 @@
+// Resources for the unsigned cross-built preview.
+1 24 "bloodedit.manifest"
+
+1 VERSIONINFO
+ FILEVERSION 0,2,2,0
+ PRODUCTVERSION 0,2,2,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x2L
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "FileDescription", "BloodEdit TXT and Markdown Editor (Experimental Preview)"
+      VALUE "FileVersion", "0.2.2.0"
+      VALUE "InternalName", "bloodedit"
+      VALUE "OriginalFilename", "bloodedit-0.2.2-windows-x64-preview.exe"
+      VALUE "ProductName", "BloodEdit"
+      VALUE "ProductVersion", "0.2.2"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

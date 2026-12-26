@@ -1,0 +1,90 @@
+namespace bloodedit
+
+/// Inspect a UTF-8 file from the command line (works on macOS, Linux, and Windows).
+priv fn run_inspect(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        let doc = bloodedit.io.load_document(path, bloodedit.line_ending.LineEnding.default_for_host())?
+        let m = doc.cursor_metrics()
+        let report = "BloodEdit file inspection\n  file: ${doc.display_name()}\n  encoding: ${doc.encoding_label()}\n  line_ending: ${doc.line_ending.label()}\n  lines: ${m.line_count}\n  chars: ${m.char_count}\n  bytes: ${doc.byte_len()}\n"
+        try {
+            std.sys.Stdio.write_out(report)?
+        } catch {
+            std.sys.IoError { .. } => return 1
+        }
+        0
+    } catch {
+        e => {
+            let msg = "error: ${e.message()}\n"
+            try {
+                std.sys.Stdio.write_err_bytes(msg)?
+            } catch {
+                std.sys.IoError { .. } => return 1
+            }
+            1
+        }
+    }
+}
+
+priv fn write_usage() -> u8 needs { std.sys.Stdio } {
+    let usage = "BloodEdit 0.2.2 — Lightweight UTF-8 text and Markdown editor for Windows 11 x64\nUsage:\n  bloodedit [FILE]            Launch native Windows 11 editor (Windows only)\n  bloodedit --inspect FILE    Validate UTF-8 and report file line endings & metrics\n  bloodedit --version         Show version and Blood toolchain pin\n  bloodedit --help            Show this help message\n"
+    try {
+        std.sys.Stdio.write_out(usage)?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1
+    }
+}
+
+priv fn write_version() -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out("BloodEdit 0.2.2 (Blood 0.0.23)\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() > 0 {
+        let first = args[0]
+        if first == "--help" || first == "-h" {
+            return write_usage()
+        }
+        if first == "--version" || first == "-v" {
+            return write_version()
+        }
+        if first == "--inspect" {
+            if args.len() < 2 {
+                let _ = write_usage()
+                return 2
+            }
+            return run_inspect(args[1])
+        }
+    }
+
+    let initial_path: Option<str> = if args.len() > 0 { .Some(args[0].clone()) } else { .None }
+
+    provide { bloodedit.host.NativeBridge } {
+        let handle = bloodedit.host.NativeBridge.create("Untitled - BloodEdit", 1040, 720)
+        if handle == 0 {
+            if std.os.windows() {
+                bloodedit.host.NativeBridge.show_message(0, 1, "BloodEdit", "Unable to create the Windows editor controls.")
+                return 1
+            }
+            let note = "BloodEdit native GUI requires Windows 11 x64 (Win32 bridge).\nOn macOS/Linux, run `blood test` or `bloodedit --inspect <file>`.\n"
+            try {
+                std.sys.Stdio.write_out(note)?
+                return 0
+            } catch {
+                std.sys.IoError { .. } => return 1
+            }
+        }
+        defer bloodedit.host.NativeBridge.destroy(handle)
+        provide { bloodedit.host.EditorHost.Native(handle) } {
+            let app = bloodedit.app.EditorApp.new(.Crlf, false)
+            bloodedit.app.run_event_loop(mut app, initial_path)
+        }
+        0
+    }
+}

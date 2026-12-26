@@ -1,0 +1,170 @@
+namespace bloodedit.search
+
+/// Options controlling text search and replace.
+@derive(Copy, Eq, Show)
+pub struct SearchOptions {
+    pub match_case: bool = false
+    pub wrap_around: bool = true
+}
+
+/// Half-open UTF-8 byte range `[start, end)` of a match.
+@derive(Copy, Eq, Show)
+pub struct MatchSpan {
+    pub start: u64
+    pub end: u64
+}
+
+/// Result of replacing all occurrences in a document.
+pub struct ReplaceAllResult {
+    pub text: str
+    pub count: u64
+    pub last_match: Option<MatchSpan>
+}
+
+/// Find the next occurrence of `query` starting at or after `from_byte`.
+/// Wraps around to the beginning of `text` if `opts.wrap_around` is true.
+pub fn find_next(text: str, query: str, from_byte: u64, opts: SearchOptions) -> Option<MatchSpan> {
+    if query.is_empty() || text.is_empty() {
+        return .None
+    }
+    let start_pos = bloodedit.unicode.clamp_char_boundary(text, from_byte)
+    if find_forward_in(text, query, start_pos, text.len(), opts.match_case) is .Some(m) {
+        return .Some(m)
+    }
+    if opts.wrap_around && start_pos > 0 {
+        return find_forward_in(text, query, 0, text.len(), opts.match_case)
+    }
+    .None
+}
+
+/// Find the previous occurrence of `query` starting strictly before `before_byte`.
+/// Wraps around to the end of `text` if `opts.wrap_around` is true.
+pub fn find_prev(text: str, query: str, before_byte: u64, opts: SearchOptions) -> Option<MatchSpan> {
+    if query.is_empty() || text.is_empty() {
+        return .None
+    }
+    let limit = bloodedit.unicode.clamp_char_boundary(text, before_byte)
+    let best: Option<MatchSpan> = .None
+    let last_all: Option<MatchSpan> = .None
+
+    let i: u64 = 0
+    let n = text.len()
+    while i < n {
+        if match_at(text, i, query, opts.match_case) is .Some(end) {
+            let span = MatchSpan { start: i, end }
+            if end <= limit {
+                best = .Some(span)
+            }
+            last_all = .Some(span)
+        }
+        i += bloodedit.unicode.utf8_step(text, i)
+    }
+
+    if best is .Some(m) {
+        return .Some(m)
+    }
+    if opts.wrap_around {
+        return last_all
+    }
+    .None
+}
+
+/// Check if the exact slice `text[start..end]` matches `query` under `opts`.
+pub fn selection_matches(text: str, start: u64, end: u64, query: str, opts: SearchOptions) -> bool {
+    if query.is_empty() || start >= end || end > text.len() {
+        return false
+    }
+    if !text.is_char_boundary(start) || !text.is_char_boundary(end) {
+        return false
+    }
+    let slice: view str = text[start..end]
+    if opts.match_case {
+        slice == query
+    } else {
+        std.text.eq_fold(slice, query)
+    }
+}
+
+/// Replace all non-overlapping occurrences of `query` with `replacement`.
+pub fn replace_all(text: str, query: str, replacement: str, opts: SearchOptions) -> ReplaceAllResult from {} {
+    if query.is_empty() || text.is_empty() {
+        return ReplaceAllResult { text: text.clone(), count: 0, last_match: .None }
+    }
+
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let count: u64 = 0
+    let last_match: Option<MatchSpan> = .None
+    let copy_from: u64 = 0
+    let i: u64 = 0
+    let n = text.len()
+
+    while i < n {
+        if match_at(text, i, query, opts.match_case) is .Some(end) {
+            let gap: view str = text[copy_from..i]
+            out.push_str(gap)
+            let rep_start = out.len()
+            out.push_str(replacement)
+            let rep_end = out.len()
+            last_match = .Some(MatchSpan { start: rep_start, end: rep_end })
+            count += 1
+            i = end
+            copy_from = end
+        } else {
+            i += bloodedit.unicode.utf8_step(text, i)
+        }
+    }
+
+    if count == 0 {
+        return ReplaceAllResult { text: text.clone(), count: 0, last_match: .None }
+    }
+    let tail: view str = text[copy_from..n]
+    out.push_str(tail)
+    let result_text = out.to_str() ?? text.clone()
+    ReplaceAllResult { text: result_text, count, last_match }
+}
+
+priv fn find_forward_in(text: str, query: str, from: u64, limit: u64, match_case: bool) -> Option<MatchSpan> {
+    if match_case {
+        if std.text.find_sub_in(text, from, limit, query) is .Some(pos) {
+            return .Some(MatchSpan { start: pos, end: pos + query.len() })
+        }
+        return .None
+    }
+    let i = from
+    while i < limit {
+        if match_at(text, i, query, false) is .Some(end) {
+            if end <= limit {
+                return .Some(MatchSpan { start: i, end })
+            }
+        }
+        i += bloodedit.unicode.utf8_step(text, i)
+    }
+    .None
+}
+
+priv fn match_at(text: str, at: u64, query: str, match_case: bool) -> Option<u64> {
+    if match_case {
+        if at + query.len() <= text.len() && std.text.matches_at(text, at, query) {
+            return .Some(at + query.len())
+        }
+        return .None
+    }
+
+    let ti = at
+    let qi: u64 = 0
+    let tn = text.len()
+    let qn = query.len()
+    while qi < qn {
+        if ti >= tn {
+            return .None
+        }
+        let td = std.text.decode_char_bounded(text, ti, tn)
+        let qd = std.text.decode_char_bounded(query, qi, qn)
+        if std.text.fold_char(td.c) != std.text.fold_char(qd.c) {
+            return .None
+        }
+        ti += td.len
+        qi += qd.len
+    }
+    .Some(ti)
+}

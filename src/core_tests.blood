@@ -1,0 +1,334 @@
+namespace bloodedit.tests
+
+test "line ending decode and round-trip with CRLF, LF, CR, and BOM" {
+    let d1 = bloodedit.line_ending.decode_utf8_document(b"hello\r\nworld\r\n", .Lf)?
+    assert d1.line_ending == .Crlf
+    assert !d1.has_bom
+    assert d1.text == "hello\nworld\n"
+    let e1 = bloodedit.line_ending.encode_utf8_document(d1.text, d1.line_ending, d1.has_bom)
+    assert e1 == b"hello\r\nworld\r\n"
+
+    let raw_bom: Vec<u8> = [0xEF, 0xBB, 0xBF, 'a', '\n', 'b']
+    let d2 = bloodedit.line_ending.decode_utf8_document(raw_bom, .Crlf)?
+    assert d2.has_bom
+    assert d2.line_ending == .Lf
+    assert d2.text == "a\nb"
+    let e2 = bloodedit.line_ending.encode_utf8_document(d2.text, d2.line_ending, d2.has_bom)
+    assert e2 == raw_bom
+
+    let d3 = bloodedit.line_ending.decode_utf8_document(b"one\rtwo", .Lf)?
+    assert d3.line_ending == .Cr
+    assert d3.text == "one\ntwo"
+    assert bloodedit.line_ending.encode_utf8_document(d3.text, .Cr, false) == b"one\rtwo"
+}
+
+test "decode rejects invalid UTF-8 cleanly" {
+    let bad: Vec<u8> = ['o', 'k', 0xFF, 0xFE]
+    let failed = try {
+        let _ = bloodedit.line_ending.decode_utf8_document(bad, .Crlf)?
+        false
+    } catch {
+        std.Malformed { at } => at == 2
+    }
+    assert failed
+}
+
+test "unicode cursor metrics and UTF-8 / UTF-16 offset mapping for Chinese and emoji" {
+    // "你好\nA😀B"
+    // Line 1: '你' (3B, 1 u16), '好' (3B, 1 u16), '\n' (1B, 1 or 2 u16)
+    // Line 2: 'A' (1B, 1 u16), '😀' (4B, 2 u16), 'B' (1B, 1 u16)
+    let text = "你好\nA😀B"
+    assert text.len() == 13
+
+    // Caret before 'B' is byte offset 3 + 3 + 1 + 1 + 4 = 12 -> Line 2, Col 3
+    let m = bloodedit.unicode.compute_cursor_metrics(text, bloodedit.unicode.Selection.collapsed(12))
+    assert m.line == 2
+    assert m.col == 3
+    assert m.line_count == 2
+    assert m.char_count == 6
+    assert m.sel_chars == 0
+
+    // Selection covering "好\nA😀" (bytes 3..12) = 4 Unicode scalars
+    let m_sel = bloodedit.unicode.compute_cursor_metrics(
+        text,
+        bloodedit.unicode.Selection { anchor: 3, caret: 12 },
+    )
+    assert m_sel.sel_chars == 4
+
+    // RichEdit mode (crlf_indices = false): 你(1)+好(1)+\n(1)+A(1)+😀(2) = 6 UTF-16 units
+    assert bloodedit.unicode.utf8_to_utf16_offset(text, 12, false) == 6
+    assert bloodedit.unicode.utf16_to_utf8_offset(text, 6, false) == 12
+    // Mid-surrogate unit 5 snaps cleanly to byte 8 (start of '😀')
+    assert bloodedit.unicode.utf16_to_utf8_offset(text, 5, false) == 8
+
+    // Classic EDIT mode (crlf_indices = true): 你(1)+好(1)+\r\n(2)+A(1)+😀(2) = 7 UTF-16 units
+    assert bloodedit.unicode.utf8_to_utf16_offset(text, 12, true) == 7
+    assert bloodedit.unicode.utf16_to_utf8_offset(text, 7, true) == 12
+    // Mid-CRLF unit 3 snaps cleanly to byte 6 (start of '\n')
+    assert bloodedit.unicode.utf16_to_utf8_offset(text, 3, true) == 6
+}
+
+test "undo/redo tracks Chinese edits and clears dirty on return to saved_rev" {
+    let doc = bloodedit.doc.Document.new(.Crlf)
+    assert !doc.is_dirty()
+    assert doc.window_title() == "Untitled - BloodEdit"
+
+    assert doc.apply_text_snapshot("你好", bloodedit.unicode.Selection.collapsed(6))
+    assert doc.is_dirty()
+    assert doc.window_title() == "*Untitled - BloodEdit"
+    assert doc.can_undo()
+    assert !doc.can_redo()
+
+    assert doc.apply_text_snapshot("你好，世界", bloodedit.unicode.Selection.collapsed(15))
+    assert doc.text() == "你好，世界"
+    doc.mark_saved("C:\\notes\\demo.txt", doc.encode_bytes())
+    assert !doc.is_dirty()
+    assert doc.window_title() == "demo.txt - BloodEdit"
+
+    assert doc.apply_text_snapshot("你好，世界!", bloodedit.unicode.Selection.collapsed(16))
+    assert doc.is_dirty()
+
+    // Undo back to saved revision clears dirty flag automatically.
+    assert doc.undo()
+    assert doc.text() == "你好，世界"
+    assert !doc.is_dirty()
+    assert doc.can_redo()
+
+    // Undo past saved revision makes document dirty again.
+    assert doc.undo()
+    assert doc.text() == "你好"
+    assert doc.is_dirty()
+
+    // Redo back to saved revision clears dirty again.
+    assert doc.redo()
+    assert doc.text() == "你好，世界"
+    assert !doc.is_dirty()
+}
+
+test "search find_next, find_prev, case folding, wrap, and replace_all" {
+    let text = "Hello 世界\nhello 世界\nHELLO"
+    let ci = bloodedit.search.SearchOptions { match_case: false, wrap_around: true }
+    let cs = bloodedit.search.SearchOptions { match_case: true, wrap_around: true }
+
+    let m1 = bloodedit.search.find_next(text, "hello", 0, ci)
+    assert m1 == .Some(bloodedit.search.MatchSpan { start: 0, end: 5 })
+
+    let m2 = bloodedit.search.find_next(text, "hello", 5, ci)
+    assert m2 == .Some(bloodedit.search.MatchSpan { start: 13, end: 18 })
+
+    let m3 = bloodedit.search.find_next(text, "hello", 18, ci)
+    assert m3 == .Some(bloodedit.search.MatchSpan { start: 26, end: 31 })
+
+    // Wrap around back to 0.
+    let m4 = bloodedit.search.find_next(text, "hello", 31, ci)
+    assert m4 == .Some(bloodedit.search.MatchSpan { start: 0, end: 5 })
+
+    // Case sensitive only finds lowercase "hello".
+    let mc = bloodedit.search.find_next(text, "hello", 0, cs)
+    assert mc == .Some(bloodedit.search.MatchSpan { start: 13, end: 18 })
+
+    // Backward search with wrap-around.
+    let p1 = bloodedit.search.find_prev(text, "世界", 20, ci)
+    assert p1 == .Some(bloodedit.search.MatchSpan { start: 6, end: 12 })
+    let p2 = bloodedit.search.find_prev(text, "世界", 6, ci)
+    assert p2 == .Some(bloodedit.search.MatchSpan { start: 19, end: 25 })
+
+    // Replace all case-insensitively.
+    let rep = bloodedit.search.replace_all(text, "hello", "Hi", ci)
+    assert rep.count == 3
+    assert rep.text == "Hi 世界\nHi 世界\nHi"
+}
+
+test "file load and save round-trip with MemFs and UTF-8 error handling" {
+    provide { std.sys.MemFs } {
+        let doc = bloodedit.doc.Document.new(.Crlf)
+        let _ = doc.apply_text_snapshot("第一行\nSecond line", bloodedit.unicode.Selection.collapsed(0))
+        doc.toggle_bom()
+        let _ = bloodedit.io.save_document(doc, "/notes.txt")?
+
+        let loaded = bloodedit.io.load_document("/notes.txt")?
+        assert loaded.text() == "第一行\nSecond line"
+        assert loaded.line_ending == .Crlf
+        assert loaded.has_bom
+        assert !loaded.is_dirty()
+
+        // Binary / invalid UTF-8 file produces InvalidUtf8 error.
+        let bad: Vec<u8> = [0x80, 0x81, 0x82]
+        std.sys.Fs.write("/binary.dat", bad)?
+        let got_invalid = try {
+            let _ = bloodedit.io.load_document("/binary.dat")?
+            false
+        } catch {
+            bloodedit.io.FileError.InvalidUtf8 { byte_offset, .. } => byte_offset == 0
+            bloodedit.io.FileError.Io { .. } => false
+        }
+        assert got_invalid
+
+        // Missing file produces FileError.Io.
+        let got_missing = try {
+            let _ = bloodedit.io.load_document("/does_not_exist.txt")?
+            false
+        } catch {
+            bloodedit.io.FileError.Io { .. } => true
+            bloodedit.io.FileError.InvalidUtf8 { .. } => false
+        }
+        assert got_missing
+    }
+}
+
+test "saved format is reversible and independent of undo branches" {
+    let d = bloodedit.doc.Document.new(.Lf)
+    d.toggle_bom()
+    assert d.set_line_ending(.Cr)
+    d.mark_saved("saved", d.encode_bytes())
+    assert d.set_line_ending(.Lf)
+    d.toggle_bom()
+    assert d.set_line_ending(.Cr)
+    assert d.is_dirty()
+    d.toggle_bom()
+    assert !d.is_dirty()
+    assert d.apply_text_snapshot(d.preview_replace(0, 0, "😀"), bloodedit.unicode.Selection.collapsed(4))
+    d.mark_saved("saved", d.encode_bytes())
+    assert d.undo()
+    assert d.apply_text_snapshot(d.preview_replace(0, 0, "😃"), bloodedit.unicode.Selection.collapsed(4))
+    assert !d.can_redo()
+    assert d.is_dirty()
+    assert d.undo()
+    assert d.text().is_empty()
+}
+
+test "every scalar boundary round trips through RichEdit and EDIT" {
+    let text = "😀\n\n中á👩‍💻\n"
+    for crlf in [false, true] {
+        let u: u64 = 0
+        let b: u64 = 0
+        for c in text.chars() {
+            assert bloodedit.unicode.utf8_to_utf16_offset(text, b, crlf) == u
+            assert bloodedit.unicode.utf16_to_utf8_offset(text, u, crlf) == b
+            if c > 65535 || (crlf && c == '\n') {
+                u += 1
+                assert bloodedit.unicode.utf16_to_utf8_offset(text, u, crlf) == b
+            }
+            let next = b + bloodedit.unicode.utf8_step(text, b)
+            for inside in b + 1..next {
+                assert bloodedit.unicode.clamp_char_boundary(text, inside) == b
+            }
+            b = next
+            u += 1
+        }
+        assert bloodedit.unicode.utf8_to_utf16_offset(text, std.u64.MAX, crlf) == u
+        assert bloodedit.unicode.utf16_to_utf8_offset(text, u, crlf) == text.len()
+        assert bloodedit.unicode.utf16_to_utf8_offset(text, std.u64.MAX, crlf) == text.len()
+    }
+    let m = bloodedit.unicode.compute_cursor_metrics(text, bloodedit.unicode.Selection { anchor: text.len(), caret: 4 })
+    assert m.line == 1 && m.col == 2 && m.sel_chars == 9
+    assert bloodedit.history.apply_splice(text, 4, std.u64.MAX, "尾") == "😀尾"
+}
+
+test "real temporary Unicode path supports atomic replacement and reopening" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("bloodedit")?
+        defer tmp.close_quiet()
+        let path = std.path.join(tmp.path(), "测试 😀.txt")
+        std.sys.write_text(path, "一\r\n二\r\n")?
+        let d = bloodedit.io.load_document(path)?
+        assert d.apply_text_snapshot(d.preview_replace(0, 3, "😀"), bloodedit.unicode.Selection.collapsed(4))
+        let _ = bloodedit.io.save_document(d, path)?
+        assert std.sys.Fs.read(path)? == std.bytes.of_str("😀\r\n二\r\n")
+        assert bloodedit.io.load_document(path)?.text() == "😀\n二\n"
+    }
+}
+
+test "manual return to saved content is clean even across history branches" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/mixed", "你\r\n好\n")?
+        let d = bloodedit.io.load_document("/mixed")?
+        let start = bloodedit.unicode.Selection.collapsed(0)
+        assert d.apply_text_snapshot("你\n好\n!", start)
+        assert d.needs_eol_choice()
+        assert d.apply_text_snapshot("你\n好\n", start)
+        assert !d.is_dirty() && !d.needs_eol_choice()
+        assert d.encode_bytes() == std.bytes.of_str("你\r\n好\n")
+        assert d.undo() && d.is_dirty()
+        assert d.redo() && !d.is_dirty()
+    }
+}
+
+test "history does not keep a single oversized delta" {
+    let h = bloodedit.history.History.with_limit(bloodedit.history.HistoryLimit { max_bytes: 3 })
+    h.push(bloodedit.history.EditRecord {
+        at: 0, removed: "", inserted: "😀",
+        before_sel: bloodedit.unicode.Selection.collapsed(0),
+        after_sel: bloodedit.unicode.Selection.collapsed(4),
+        before_rev: 0, after_rev: 1,
+    })
+    assert !h.can_undo() && !h.can_redo()
+}
+
+test "simple case folding uses the matched UTF-8 width even when the query is shorter" {
+    let opts = bloodedit.search.SearchOptions {}
+    let r = bloodedit.search.replace_all("Kk中K", "k", "😀", opts)
+    assert r.text == "😀😀中😀"
+    assert r.last_match == .Some(bloodedit.search.MatchSpan { start: 11, end: 15 })
+    assert bloodedit.search.selection_matches("K", 0, 3, "k", opts)
+}
+
+test "Markdown block markers, Unicode byte spans and opaque fences" {
+    let h = bloodedit.markdown.tokenize("# 中😀")
+    assert h.len() == 9 && h[0] == 65 && h[1] == 65 && h[2] == 1 && h[8] == 1
+    let q = bloodedit.markdown.tokenize("> q\n- **x** _y_")
+    assert q[0] == 67 && q[2] == 3 && q[4] == 4
+    assert q[6] == 64 && q[8] == 8 && q[13] == 16
+    let f = bloodedit.markdown.tokenize("~~~c\n# *x*\n~~~\n# h")
+    assert f[0] == 66 && f[5] == 2 && f[7] == 2 && f[11] == 66 && f[17] == 1
+    let open = bloodedit.markdown.tokenize("```\n> x")
+    assert open[4] == 2
+}
+
+test "Markdown links, HTML and traversal targets remain visible inert bytes" {
+    let input = "<img src='**x**'>\n![x](../../a) [go](javascript:evil) [x](https://example.invalid)"
+    let styles = bloodedit.markdown.tokenize(input)
+    assert styles.len() == input.len()
+    assert styles[10] == 0 && styles[19] == 32 && styles[input.len() - 1] == 32
+    let i: u64 = 0
+    while i < styles.len() {
+        assert (styles[i] & bloodedit.markdown.HIDE) == 0
+        i += 1
+    }
+    assert bloodedit.markdown.tokenize("**unclosed")[0] == 0
+}
+
+test "Markdown size guard skips oversized buffers" {
+    let bytes = std.bytes.Bytes.zeroed(bloodedit.markdown.LIMIT + 1)
+    assert bloodedit.markdown.tokenize(bytes.slice_mut(0, bloodedit.markdown.LIMIT + 1)).is_empty()
+}
+
+test "quote marker and emphasis delimiters share hidden quote style" {
+    let q = bloodedit.markdown.tokenize("> **B** *i* __U__ _u_")
+    assert q[0] == 67 && q[2] == 67 && q[5] == 67 && q[10] == 67 && q[20] == 67
+    assert q[4] == 11 && q[9] == 19 && q[14] == 11 && q[19] == 19
+}
+
+test "malformed inline punctuation leaves later Markdown readable" {
+    let a = bloodedit.markdown.tokenize("x < 5 and **bold**")
+    assert a[2] == 0 && a[10] == 64 && a[12] == 8
+    let b = bloodedit.markdown.tokenize("[ [bad]( *ok* [x](y)")
+    assert b[0] == 0 && b[2] == 0 && b[10] == 16 && b[14] == 32
+    let c = bloodedit.markdown.tokenize("**broken *ok*")
+    assert c[0] == 0 && c[10] == 16
+    let d = bloodedit.markdown.tokenize("[ **ok**")
+    assert d[0] == 0 && d[4] == 8
+    let e = bloodedit.markdown.tokenize("_no_ending _ok_")
+    assert e[0] == 0 && e[3] == 0 && e[11] == 64 && e[12] == 16
+}
+
+test "underscores inside identifiers survive alongside real emphasis" {
+    let plain = bloodedit.markdown.tokenize("line_ending win32_bridge.c a__b__c a_b_c _no_ending")
+    let i: u64 = 0
+    while i < plain.len() {
+        assert plain[i] == 0
+        i += 1
+    }
+    let q = bloodedit.markdown.tokenize("(_a_b_) __ok__")
+    assert q[1] == 64 && q[3] == 16 && q[5] == 64 && q[10] == 8
+}

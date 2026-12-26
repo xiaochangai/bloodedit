@@ -1,0 +1,618 @@
+namespace bloodedit.tests
+
+/// In-memory test host state to exercise the full BloodEdit event loop without Win32.
+struct FakeHostState {
+    pub caps: bloodedit.host.HostCaps = bloodedit.host.HostCaps { native_ui: true, crlf_indices: false }
+    pub events: Vec<bloodedit.host.HostEvent> = []
+    pub next_ev: u64 = 0
+    pub open_dialog_reply: Option<str> = .None
+    pub save_hint: str = ""
+    pub save_dialog_reply: Option<str> = .None
+    pub confirm_reply: bloodedit.host.ConfirmChoice = .Cancel
+    pub last_title: str = ""
+    pub last_status_0: str = ""
+    pub last_status_1: str = ""
+    pub last_status_2: str = ""
+    pub last_status_3: str = ""
+    pub last_editor_text: str = ""
+    pub last_sel_start_u16: u64 = 0
+    pub last_sel_end_u16: u64 = 0
+    pub reject_text: bool = false
+    pub error_count: u64 = 0
+    pub last_message: str = ""
+    pub title_at_message: str = ""
+    pub preview_resets: u64 = 0
+    pub find_dialog_opened: u64 = 0
+    pub word_wrap_enabled: bool = false
+}
+
+service FakeHostCtrl {
+    fn snapshot_title() -> str
+    fn title_at_message() -> str
+    fn preview_resets() -> u64
+    fn snapshot_status_1() -> str
+    fn snapshot_editor_text() -> str
+    fn snapshot_sel() -> (u64, u64)
+    fn snapshot_errors() -> u64
+    fn snapshot_word_wrap() -> bool
+    fn reject_updates()
+    fn set_confirm(choice: bloodedit.host.ConfirmChoice)
+    fn set_save_reply(path: Option<str>)
+    fn save_hint() -> str
+    fn set_open_reply(path: Option<str>)
+    fn push_event(move ev: bloodedit.host.HostEvent)
+}
+
+priv fn make_fake_state(move init_events: Vec<bloodedit.host.HostEvent>) -> Shared<Mutex<FakeHostState>> {
+    Shared.new(Mutex.new(FakeHostState { events: init_events }))
+}
+
+layer FakeEditorHost(move init_events: Vec<bloodedit.host.HostEvent>): bloodedit.host.EditorHost, FakeHostCtrl {
+    let state: Shared<Mutex<FakeHostState>> = make_fake_state(move init_events)
+
+    fn mode(_path: str, new_document: bool) {
+        if new_document { state.with_mutex { s => s.preview_resets += 1 } }
+    }
+    fn render(text: str, limited: bool) { if !limited { let _ = bloodedit.markdown.tokenize(text) } }
+    fn caps() -> bloodedit.host.HostCaps {
+        state.with_mutex { s => s.caps }
+    }
+
+    fn wait_event() -> bloodedit.host.HostEvent {
+        state.with_mutex { s =>
+            if s.next_ev < s.events.len() {
+                let idx = s.next_ev
+                s.next_ev += 1
+                s.events[idx].clone()
+            } else {
+                .Quit
+            }
+        }
+    }
+
+    fn set_title(title: str) {
+        state.with_mutex { s => s.last_title = title.clone() }
+    }
+
+    fn set_status(p0: str, p1: str, p2: str, p3: str) {
+        state.with_mutex { s =>
+            s.last_status_0 = p0.clone()
+            s.last_status_1 = p1.clone()
+            s.last_status_2 = p2.clone()
+            s.last_status_3 = p3.clone()
+        }
+    }
+
+    fn set_editor_text(text: str, sel_start_u16: u64, sel_end_u16: u64) -> bool {
+        let reject = state.with_mutex { s => s.reject_text }
+        if reject { return false }
+        state.with_mutex { s =>
+            s.last_editor_text = text.clone()
+            s.last_sel_start_u16 = sel_start_u16
+            s.last_sel_end_u16 = sel_end_u16
+        }
+        true
+    }
+
+    fn set_selection(sel_start_u16: u64, sel_end_u16: u64) {
+        state.with_mutex { s =>
+            s.last_sel_start_u16 = sel_start_u16
+            s.last_sel_end_u16 = sel_end_u16
+        }
+    }
+
+    fn update_menu_state(
+        _can_undo: bool,
+        _can_redo: bool,
+        _eol: bloodedit.line_ending.LineEnding,
+        _has_bom: bool,
+        _word_wrap: bool,
+        _dirty: bool,
+        _mixed: bool,
+    ) {}
+
+    fn set_word_wrap(enabled: bool) {
+        state.with_mutex { s => s.word_wrap_enabled = enabled }
+    }
+
+    fn open_find_dialog(_replace_mode: bool, _initial_query: str) {
+        state.with_mutex { s => s.find_dialog_opened += 1 }
+    }
+
+    fn dialog_open_file() -> Option<str> {
+        state.with_mutex { s => s.open_dialog_reply.clone() }
+    }
+
+    fn dialog_save_file(default_name: str) -> Option<str> {
+        state.with_mutex { s =>
+            s.save_hint = default_name.clone()
+            s.save_dialog_reply.clone()
+        }
+    }
+
+    fn save_hint() -> str {
+        state.with_mutex { s => s.save_hint.clone() }
+    }
+
+    fn confirm_discard(_title: str, _message: str) -> bloodedit.host.ConfirmChoice {
+        state.with_mutex { s => s.confirm_reply }
+    }
+
+    fn show_message(is_error: bool, _title: str, message: str) {
+        state.with_mutex { s =>
+            if is_error { s.error_count += 1 }
+            s.last_message = message.clone()
+            s.title_at_message = s.last_title.clone()
+        }
+    }
+
+    fn title_at_message() -> str {
+        state.with_mutex { s => s.title_at_message.clone() }
+    }
+
+    fn preview_resets() -> u64 {
+        state.with_mutex { s => s.preview_resets }
+    }
+
+    fn snapshot_title() -> str {
+        state.with_mutex { s => s.last_title.clone() }
+    }
+
+    fn snapshot_status_1() -> str {
+        state.with_mutex { s => s.last_status_1.clone() }
+    }
+
+    fn snapshot_editor_text() -> str {
+        state.with_mutex { s => s.last_editor_text.clone() }
+    }
+
+    fn snapshot_sel() -> (u64, u64) {
+        state.with_mutex { s => (s.last_sel_start_u16, s.last_sel_end_u16) }
+    }
+
+    fn snapshot_errors() -> u64 {
+        state.with_mutex { s => s.error_count }
+    }
+
+    fn snapshot_word_wrap() -> bool {
+        state.with_mutex { s => s.word_wrap_enabled }
+    }
+
+    fn reject_updates() {
+        state.with_mutex { s => s.reject_text = true }
+    }
+
+    fn set_confirm(choice: bloodedit.host.ConfirmChoice) {
+        state.with_mutex { s => s.confirm_reply = choice }
+    }
+
+    fn set_save_reply(path: Option<str>) {
+        state.with_mutex { s => s.save_dialog_reply = path.clone() }
+    }
+
+    fn set_open_reply(path: Option<str>) {
+        state.with_mutex { s => s.open_dialog_reply = path.clone() }
+    }
+
+    fn push_event(move ev: bloodedit.host.HostEvent) {
+        state.with_mutex { s => s.events.push(move ev) }
+    }
+}
+
+test "full editor workflow: edit Chinese, Save As, Undo/Redo, Find/Replace, Close confirmation" {
+    provide { std.sys.MemFs, FakeEditorHost([]) } {
+        let app = bloodedit.app.EditorApp.new(.Crlf, false)
+        app.push_document_to_host()
+        assert FakeHostCtrl.snapshot_title() == "Untitled - BloodEdit"
+
+        // User types multiline Chinese + ASCII text.
+        app.handle_event(.TextChanged { text: "你好 BloodEdit\n第二行 bloodedit", sel_start_u16: 13, sel_end_u16: 13 })
+        assert app.doc.is_dirty()
+        assert FakeHostCtrl.snapshot_title() == "*Untitled - BloodEdit"
+        assert FakeHostCtrl.snapshot_status_1() == "Ln 2, Col 1"
+
+        // Closing when dirty and choosing Cancel aborts close.
+        FakeHostCtrl.set_confirm(.Cancel)
+        app.handle_event(.CloseRequested)
+        assert !app.should_quit
+
+        // Save As into a nonexistent directory reports an error and keeps dirty state.
+        FakeHostCtrl.set_save_reply(.Some("/missing_dir/readme.txt"))
+        app.handle_event(.CmdSave)
+        assert app.doc.is_dirty()
+        assert FakeHostCtrl.snapshot_errors() == 1
+
+        // Save As into an existing directory saves UTF-8 CRLF bytes to MemFs and clears dirty flag.
+        std.sys.Fs.make_dir_all("/work")?
+        FakeHostCtrl.set_save_reply(.Some("/work/readme.txt"))
+        app.handle_event(.CmdSave)
+        assert !app.doc.is_dirty()
+        assert FakeHostCtrl.snapshot_title() == "readme.txt - BloodEdit"
+        assert std.sys.Fs.read("/work/readme.txt")? == std.bytes.of_str("你好 BloodEdit\r\n第二行 bloodedit")
+
+        // Find case-insensitively selects first "BloodEdit" (UTF-16 units 3..12).
+        app.handle_event(.SelectionChanged { sel_start_u16: 0, sel_end_u16: 0 })
+        app.handle_event(.FindSubmit { query: "bloodedit", match_case: false, backward: false })
+        assert FakeHostCtrl.snapshot_sel() == (3, 12)
+
+        // Replace All replaces both occurrences and pushes updated buffer.
+        app.handle_event(.ReplaceAll { query: "bloodedit", replacement: "Editor", match_case: false })
+        assert app.doc.text() == "你好 Editor\n第二行 Editor"
+        assert FakeHostCtrl.snapshot_editor_text() == "你好 Editor\n第二行 Editor"
+        assert app.doc.is_dirty()
+
+        // Undo restores saved text and clears dirty flag.
+        app.handle_event(.CmdUndo)
+        assert app.doc.text() == "你好 BloodEdit\n第二行 bloodedit"
+        assert !app.doc.is_dirty()
+
+        // Redo reapplies Replace All.
+        app.handle_event(.CmdRedo)
+        assert app.doc.text() == "你好 Editor\n第二行 Editor"
+        assert app.doc.is_dirty()
+
+        // Word wrap toggle notifies host.
+        app.handle_event(.CmdToggleWrap)
+        assert FakeHostCtrl.snapshot_word_wrap()
+
+        // Close with Yes saves updated text and quits cleanly.
+        FakeHostCtrl.set_confirm(.Yes)
+        app.handle_event(.CloseRequested)
+        assert app.should_quit
+        assert !app.doc.is_dirty()
+        assert std.sys.Fs.read("/work/readme.txt")? == std.bytes.of_str("你好 Editor\r\n第二行 Editor")
+    }
+}
+
+test "open invalid UTF-8 file shows error dialog and preserves current document" {
+    provide { std.sys.MemFs, FakeEditorHost([]) } {
+        let bad: Vec<u8> = [0xFF, 0xFE, 0x00]
+        std.sys.Fs.write("/bad.bin", bad)?
+
+        let app = bloodedit.app.EditorApp.new(.Crlf, false)
+        app.handle_event(.TextChanged { text: "keep me", sel_start_u16: 7, sel_end_u16: 7 })
+        FakeHostCtrl.set_confirm(.No)
+        FakeHostCtrl.set_open_reply(.Some("/bad.bin"))
+
+        app.handle_event(.CmdOpen)
+        assert FakeHostCtrl.snapshot_errors() == 1
+        assert app.doc.text() == "keep me"
+    }
+}
+
+test "run_event_loop opens initial file and exits on CmdNew + CloseRequested" {
+    provide { std.sys.MemFs, FakeEditorHost([.CmdNew, .CloseRequested]) } {
+        std.sys.Fs.write("/start.txt", b"alpha\nbeta")?
+        let app = bloodedit.app.EditorApp.new(.Crlf, false)
+        bloodedit.app.run_event_loop(mut app, .Some("/start.txt"))
+        assert app.should_quit
+        assert app.doc.text() == ""
+        assert FakeHostCtrl.snapshot_title() == "Untitled - BloodEdit"
+    }
+}
+
+test "replace_one steps through matches and line ending/BOM switches persist on save" {
+    provide { std.sys.MemFs, FakeEditorHost([]) } {
+        std.sys.Fs.write("/sample.txt", b"foo\nbar\nfoo")?
+        let app = bloodedit.app.EditorApp.new(.Crlf, false)
+        assert app.open_path("/sample.txt")
+        assert app.doc.line_ending == .Lf
+        assert !app.doc.has_bom
+
+        // First ReplaceOne selects the first match; second ReplaceOne replaces it and selects the next.
+        app.handle_event(.ReplaceOne { query: "foo", replacement: "baz", match_case: true })
+        assert FakeHostCtrl.snapshot_sel() == (0, 3)
+        app.handle_event(.ReplaceOne { query: "foo", replacement: "baz", match_case: true })
+        assert app.doc.text() == "baz\nbar\nfoo"
+        assert FakeHostCtrl.snapshot_sel() == (8, 11)
+
+        // Switch line endings to CRLF and enable UTF-8 BOM, then save.
+        app.handle_event(.CmdSetLineEnding { eol: .Crlf })
+        app.handle_event(.CmdToggleBom)
+        app.handle_event(.CmdSave)
+        assert !app.doc.is_dirty()
+
+        let expected: Vec<u8> = [
+            0xEF, 0xBB, 0xBF,
+            'b', 'a', 'z', '\r', '\n',
+            'b', 'a', 'r', '\r', '\n',
+            'f', 'o', 'o',
+        ]
+        assert std.sys.Fs.read("/sample.txt")? == expected
+    }
+}
+
+test "history limit evicts oldest entries cleanly" {
+    let h = bloodedit.history.History.with_limit(bloodedit.history.HistoryLimit { max_entries: 2, max_bytes: 1024 })
+    let text = ""
+    let sel = bloodedit.unicode.Selection.collapsed(0)
+    for i in 1..=4u64 {
+        let next = "${text}a"
+        if bloodedit.history.compute_diff(text, next) is .Some(d) {
+            h.push(bloodedit.history.EditRecord {
+                at: d.at,
+                removed: d.removed,
+                inserted: d.inserted,
+                before_sel: sel,
+                after_sel: bloodedit.unicode.Selection.collapsed(i),
+                before_rev: i - 1,
+                after_rev: i,
+            })
+        }
+        text = next
+        sel = bloodedit.unicode.Selection.collapsed(i)
+    }
+    assert h.undo_len() == 2
+    let .Some(s1) = h.undo(text) else { assert false; return }
+    assert s1.text == "aaa"
+    let .Some(s2) = h.undo(s1.text) else { assert false; return }
+    assert s2.text == "aa"
+    assert h.undo(s2.text) is .None
+}
+
+test "native bridge C ABI exercises Windows text controls or the non-Windows stub" {
+    provide { bloodedit.host.NativeBridge } {
+        let h = bloodedit.host.NativeBridge.create("BloodEdit", 800, 600)
+        if std.os.windows() {
+            assert h != 0
+            defer bloodedit.host.NativeBridge.destroy(h)
+            let bits = bloodedit.host.NativeBridge.caps(h)
+            assert (bits & bloodedit.host.CAP_NATIVE_UI) != 0
+            let text = "中文\n😀\n\n尾\n"
+            assert bloodedit.host.NativeBridge.set_editor_text(h, text, 0, 2) == 1
+            assert bloodedit.host.read_editor_text(h) == .Some(text.clone())
+            assert bloodedit.host.NativeBridge.set_editor_text(h, [65, 0, 66], 0, 0) == 0
+            assert bloodedit.host.read_editor_text(h) == .Some(text)
+            assert bloodedit.host.NativeBridge.set_editor_text(h, "", 0, 0) == 1
+            assert bloodedit.host.read_editor_text(h) == .Some("")
+            return
+        }
+        assert h == 0
+        assert bloodedit.host.NativeBridge.caps(h) == 0
+        let ev = bloodedit.host.RawHostEvent {}
+        assert bloodedit.host.NativeBridge.wait_event(h, mut ev) == 0
+        assert ev.kind == bloodedit.host.EV_QUIT
+    }
+}
+
+test "cancelled and failed Save As veto close, new and drop" {
+    provide { std.sys.MemFs, FakeEditorHost([]) } {
+        let app = bloodedit.app.EditorApp.new()
+        app.handle_event(.TextChanged { text: "keep", sel_start_u16: 4, sel_end_u16: 4 })
+        FakeHostCtrl.set_confirm(.Yes)
+        app.handle_event(.CloseRequested)
+        assert !app.should_quit && app.doc.is_dirty()
+        FakeHostCtrl.set_save_reply(.Some("/missing/dir/test.txt"))
+        std.sys.write_text("/other", "other")?
+        app.handle_event(.DropFile { path: "/other" })
+        app.handle_event(.CmdNew)
+        app.handle_event(.CloseRequested)
+        assert FakeHostCtrl.snapshot_errors() == 3
+        assert !app.should_quit && app.doc.path.is_none()
+        assert app.doc.is_dirty() && app.doc.text() == "keep"
+        FakeHostCtrl.set_confirm(.No)
+        app.handle_event(.CloseRequested)
+        assert app.should_quit
+    }
+}
+
+test "Save As suggests the opened path and uses only the confirmed name" {
+    provide { std.sys.MemFs, FakeEditorHost([]) } {
+        let app = bloodedit.app.EditorApp.new()
+        app.handle_event(.CmdSaveAs)
+        assert FakeHostCtrl.save_hint() == "Untitled.txt"
+        std.sys.write_text("/原文", "before")?
+        assert app.open_path("/原文")
+        app.handle_event(.TextChanged { text: "after", sel_start_u16: 5, sel_end_u16: 5 })
+        app.handle_event(.CmdSaveAs)
+        assert FakeHostCtrl.save_hint() == "/原文"
+        assert app.doc.is_dirty() && app.doc.path == .Some("/原文")
+        FakeHostCtrl.set_save_reply(.Some("/Copy.markdown"))
+        app.handle_event(.CmdSaveAs)
+        assert std.sys.Fs.read_text("/原文")? == "before"
+        assert std.sys.Fs.read_text("/Copy.markdown")? == "after"
+        assert !std.sys.Fs.exists("/Copy.mar")?
+        FakeHostCtrl.set_save_reply(.Some("/custom.JSON"))
+        app.handle_event(.CmdSaveAs)
+        assert FakeHostCtrl.save_hint() == "/Copy.markdown"
+        assert app.doc.path == .Some("/custom.JSON")
+        FakeHostCtrl.set_save_reply(.Some("/bare"))
+        app.handle_event(.CmdSaveAs)
+        assert FakeHostCtrl.save_hint() == "/custom.JSON"
+        assert std.sys.Fs.read_text("/bare")? == "after"
+        assert !std.sys.Fs.exists("/bare.txt")?
+    }
+}
+
+test "external change and deletion do not lose either version or advance save point" {
+    provide { std.sys.MemFs, FakeEditorHost([]) } {
+        let app = bloodedit.app.EditorApp.new()
+        std.sys.write_text("/file", "first")?
+        assert app.open_path("/file")
+        app.handle_event(.TextChanged { text: "mine", sel_start_u16: 4, sel_end_u16: 4 })
+        std.sys.write_text("/file", "theirs")?
+        FakeHostCtrl.set_confirm(.Yes)
+        app.handle_event(.CloseRequested)
+        assert !app.should_quit && app.doc.is_dirty()
+        assert std.sys.Fs.read_text("/file")? == "theirs"
+        std.sys.Fs.remove("/file")?
+        app.handle_event(.CmdSave)
+        assert !std.sys.Fs.exists("/file")?
+        FakeHostCtrl.set_save_reply(.Some("/missing/new"))
+        app.handle_event(.CmdSaveAs)
+        assert app.doc.path == .Some("/file") && app.doc.is_dirty()
+        assert FakeHostCtrl.snapshot_errors() == 3
+        FakeHostCtrl.set_save_reply(.Some("/new"))
+        app.handle_event(.CmdSaveAs)
+        assert app.doc.path == .Some("/new") && !app.doc.is_dirty()
+        assert std.sys.Fs.read_text("/new")? == "mine"
+    }
+}
+
+test "NUL input cannot truncate a document and mixed separators require explicit conversion" {
+    provide { std.sys.MemFs, FakeEditorHost([]) } {
+        let app = bloodedit.app.EditorApp.new()
+        let raw: Vec<u8> = [0xEF, 0xBB, 0xBF, 'a', '\r', 'b', '\n', 'c', '\r', '\n']
+        std.sys.Fs.write("/mix", raw)?
+        assert app.open_path("/mix")
+        assert app.doc.mixed
+        FakeHostCtrl.set_save_reply(.Some("/copy"))
+        app.handle_event(.CmdSaveAs)
+        assert std.sys.Fs.read("/copy")? == raw
+        app.handle_event(.CmdToggleBom)
+        app.handle_event(.CmdSave)
+        assert std.sys.Fs.read_text("/copy")? == "a\rb\nc\r\n"
+        app.handle_event(.TextChanged { text: "a\nb\n", sel_start_u16: 4, sel_end_u16: 4 })
+        app.handle_event(.CmdSave)
+        assert app.doc.is_dirty() && FakeHostCtrl.snapshot_errors() == 1
+        std.sys.Fs.write("/nul", [65, 0, 66])?
+        FakeHostCtrl.set_confirm(.No)
+        app.handle_event(.DropFile { path: "/nul" })
+        assert app.doc.path == .Some("/copy") && app.doc.is_dirty()
+        assert FakeHostCtrl.snapshot_errors() == 2
+        app.handle_event(.CmdSetLineEnding { eol: .Crlf })
+        app.handle_event(.CmdSave)
+        assert std.sys.Fs.read_text("/copy")? == "a\r\nb\r\n"
+        assert !app.doc.is_dirty()
+    }
+}
+
+test "snapshot failure blocks stale commands until the next complete snapshot" {
+    provide { std.sys.MemFs, FakeEditorHost([]) } {
+        let app = bloodedit.app.EditorApp.new()
+        std.sys.write_text("/file", "saved")?
+        assert app.open_path("/file")
+        app.handle_event(.SnapshotFailed)
+        app.handle_event(.CmdNew)
+        app.handle_event(.CmdSave)
+        app.handle_event(.CloseRequested)
+        assert !app.should_quit
+        assert app.doc.text() == "saved"
+        assert std.sys.Fs.read_text("/file")? == "saved"
+        assert FakeHostCtrl.snapshot_errors() == 1
+        app.handle_event(.TextChanged { text: "latest", sel_start_u16: 6, sel_end_u16: 6 })
+        app.handle_event(.CmdSave)
+        assert std.sys.Fs.read_text("/file")? == "latest"
+    }
+}
+
+test "a complete unchanged snapshot restores the actual dirty status" {
+    provide { std.sys.MemFs, FakeEditorHost([]) } {
+        let app = bloodedit.app.EditorApp.new()
+        app.handle_event(.SnapshotFailed)
+        app.handle_event(.TextChanged { text: "", sel_start_u16: 0, sel_end_u16: 0 })
+        assert app.status_message == "Ready"
+        app.handle_event(.TextChanged { text: "x", sel_start_u16: 1, sel_end_u16: 1 })
+        app.handle_event(.SnapshotFailed)
+        assert app.status_message == "Cannot read edits"
+        app.handle_event(.TextChanged { text: "x", sel_start_u16: 1, sel_end_u16: 1 })
+        assert app.doc.is_dirty() && app.status_message == "Modified"
+        assert FakeHostCtrl.snapshot_title() == "*Untitled - BloodEdit"
+    }
+}
+
+test "failed native updates retain dirty buffer, path, selection and history" {
+    provide { std.sys.MemFs, FakeEditorHost([]) } {
+        let app = bloodedit.app.EditorApp.new()
+        std.sys.write_text("/a", "old")?
+        std.sys.write_text("/b", "other")?
+        assert app.open_path("/a")
+        app.handle_event(.TextChanged { text: "new", sel_start_u16: 0, sel_end_u16: 3 })
+        FakeHostCtrl.set_confirm(.No)
+        FakeHostCtrl.reject_updates()
+        app.handle_event(.CmdUndo)
+        app.handle_event(.ReplaceOne { query: "new", replacement: "lost", match_case: true })
+        app.handle_event(.ReplaceAll { query: "new", replacement: "", match_case: true })
+        app.handle_event(.DropFile { path: "/b" })
+        app.handle_event(.CmdNew)
+        assert FakeHostCtrl.snapshot_errors() == 5
+        assert app.doc.text() == "new" && app.doc.is_dirty()
+        assert app.doc.path == .Some("/a")
+        assert app.doc.selection.ordered() == (0, 3)
+        assert app.doc.can_undo() && !app.doc.can_redo()
+        assert app.doc.undo()
+        assert app.doc.text() == "old"
+    }
+}
+
+test "EDIT CRLF selection, surrogate pairs and replace redo retain exact offsets" {
+    provide { std.sys.MemFs, FakeEditorHost([]) } {
+        let app = bloodedit.app.EditorApp.new(.Crlf, true)
+        app.handle_event(.TextChanged { text: "中\n😀a\n😀", sel_start_u16: 3, sel_end_u16: 5 })
+        app.handle_event(.ReplaceOne { query: "😀", replacement: "XY", match_case: true })
+        assert app.doc.text() == "中\nXYa\n😀"
+        assert FakeHostCtrl.snapshot_sel() == (8, 10)
+        app.handle_event(.CmdUndo)
+        assert FakeHostCtrl.snapshot_sel() == (3, 5)
+        app.handle_event(.CmdRedo)
+        assert FakeHostCtrl.snapshot_sel() == (8, 10)
+    }
+}
+
+test "live language changes and markdown rendering preserve dirty selection and redo" {
+    provide { std.sys.MemFs, FakeEditorHost([]) } {
+        let app = bloodedit.app.EditorApp.new()
+        app.handle_event(.TextChanged { text: "# 中😀", sel_start_u16: 3, sel_end_u16: 5 })
+        let sel = app.doc.selection
+        app.handle_event(.Language { chinese: true, save_failed: false })
+        app.handle_event(.Render)
+        assert FakeHostCtrl.snapshot_title() == "*未命名 - BloodEdit"
+        assert app.doc.is_dirty() && app.doc.can_undo() && app.doc.selection == sel
+        app.handle_event(.CmdUndo)
+        app.handle_event(.Language { chinese: false, save_failed: false })
+        app.handle_event(.Render)
+        assert FakeHostCtrl.snapshot_title() == "Untitled - BloodEdit"
+        assert app.doc.can_redo()
+        app.handle_event(.CmdRedo)
+        assert app.doc.text() == "# 中😀" && app.doc.selection == sel
+    }
+}
+
+test "Markdown Save As preserves BOM and mixed bytes and never translates real names" {
+    provide { std.sys.MemFs, FakeEditorHost([]) } {
+        let app = bloodedit.app.EditorApp.new()
+        let raw = bloodedit.line_ending.encode_utf8_document("# 中😀\r\n**x**\n", .Lf, true)
+        std.sys.Fs.write("/Untitled.md", raw)?
+        assert app.open_path("/Untitled.md")
+        app.handle_event(.Language { chinese: true, save_failed: false })
+        app.handle_event(.Render)
+        assert FakeHostCtrl.snapshot_title() == "Untitled.md - BloodEdit"
+        assert !app.doc.is_dirty() && !app.doc.can_undo()
+        assert app.save_to_path("/中文.markdown")
+        assert std.sys.Fs.read("/中文.markdown")? == raw
+        assert std.sys.Fs.read("/Untitled.md")? == raw
+    }
+}
+
+test "language storage failure warns only after live chrome sync" {
+    provide { std.sys.MemFs, FakeEditorHost([]) } {
+        let app = bloodedit.app.EditorApp.new()
+        app.handle_event(.TextChanged { text: "x", sel_start_u16: 1, sel_end_u16: 1 })
+        app.handle_event(.Language { chinese: true, save_failed: true })
+        assert FakeHostCtrl.title_at_message() == "*未命名 - BloodEdit"
+        assert app.chinese && app.doc.is_dirty() && FakeHostCtrl.snapshot_errors() == 1
+        app.handle_event(.Language { chinese: false, save_failed: true })
+        assert FakeHostCtrl.title_at_message() == "*Untitled - BloodEdit"
+        assert !app.chinese && app.doc.can_undo() && FakeHostCtrl.snapshot_errors() == 2
+    }
+}
+
+test "only successful document switches reset the preview" {
+    provide { std.sys.MemFs, FakeEditorHost([]) } {
+        let app = bloodedit.app.EditorApp.new()
+        std.sys.write_text("/a.md", "a")?
+        assert app.open_path("/a.md")
+        app.handle_event(.ReplaceAll { query: "a", replacement: "b", match_case: true })
+        app.handle_event(.CmdUndo)
+        app.handle_event(.CmdRedo)
+        assert app.doc.text() == "b" && FakeHostCtrl.preview_resets() == 1
+        assert !app.open_path("/missing")
+        assert FakeHostCtrl.preview_resets() == 1
+        FakeHostCtrl.set_confirm(.No)
+        app.handle_event(.CmdNew)
+        assert FakeHostCtrl.preview_resets() == 2
+        FakeHostCtrl.reject_updates()
+        assert !app.open_path("/a.md")
+        assert FakeHostCtrl.preview_resets() == 2
+    }
+}

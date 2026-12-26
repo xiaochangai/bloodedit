@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="BloodEdit 是面向 Windows 11 x64 的轻量原生 TXT 与 Markdown 编辑器，支持离线实时分栏预览。">
+  <title>BloodEdit — Windows 11 原生文本与 Markdown 编辑器</title>
+  <link rel="canonical" href="https://bloodedit.com/zh.html">
+  <link rel="alternate" hreflang="en" href="https://bloodedit.com/">
+  <link rel="alternate" hreflang="zh-Hans" href="https://bloodedit.com/zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://bloodedit.com/">
+  <link rel="icon" href="mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="./zh.html"><img src="mark.svg" alt="" width="34" height="34">bloodedit.com</a>
+    <nav aria-label="主导航">
+      <a href="https://github.com/xiaochangai/bloodedit/blob/main/CHANGELOG.md">更新记录</a>
+      <a class="lang" href="index.html" lang="en" hreflang="en">English</a>
+    </nav>
+  </header>
+  <main>
+    <section class="intro" aria-labelledby="name">
+      <div>
+        <p class="eyebrow">Windows 11 x64 <span>/</span> v0.2.2</p>
+        <h1 id="name">BloodEdit</h1>
+        <p class="lead">轻量原生的纯文本与 Markdown 编辑器。<br>左侧专心写作，右侧实时预览。</p>
+        <div class="links">
+          <a class="primary" href="https://github.com/xiaochangai/bloodedit">在 GitHub 查看 <span aria-hidden="true">↗</span></a>
+          <a href="https://github.com/xiaochangai/bloodedit#readme">构建指南</a>
+        </div>
+      </div>
+      <figure>
+        <figcaption>Markdown 示例</figcaption>
+        <div class="paper">
+          <div class="source">
+            <div class="label">原文</div>
+            <code><b>#</b> 街角手记<br><br>一场<b>**</b>雨<b>**</b>过后<br><br><b>-</b> 潮湿的石板路<br><b>-</b> 雪松的清香<br><br><b>&gt;</b> 街巷静了下来。</code>
+          </div>
+          <div class="preview">
+            <div class="label">预览</div>
+            <strong>街角手记</strong>
+            <p>一场<b>雨</b>过后</p>
+            <ul><li>潮湿的石板路</li><li>雪松的清香</li></ul>
+            <blockquote>街巷静了下来。</blockquote>
+          </div>
+        </div>
+      </figure>
+    </section>
+    <aside>
+      <strong>实验版本</strong>
+      <p>Windows 预览版由 macOS 交叉构建，未经签名，尚未在 Windows 实机运行。请仅使用测试文件。</p>
+      <a href="https://github.com/xiaochangai/bloodedit/blob/main/VERIFICATION.md">验证记录 <span aria-hidden="true">↗</span></a>
+    </aside>
+    <section class="features" aria-label="功能">
+      <div>
+        <h2>专注纯文本</h2>
+        <p>一次编辑一份 UTF-8 文档。支持查找替换、撤销重做，可设置换行符和 BOM。</p>
+      </div>
+      <div>
+        <h2>离线分栏预览</h2>
+        <p>输入时即可查看标题、强调、列表与引用。链接保留为文本，预览不会联网加载图片。</p>
+      </div>
+      <div>
+        <h2>使用 Blood 构建</h2>
+        <p>Blood 编译核心通过小型 Win32 桥接层调用 Windows 原生控件。无浏览器引擎，无遥测。</p>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <p>真诚感谢 <a href="https://linux.do/">LinuxDO 社区</a> 的开源交流与启发。</p>
+    <a href="https://github.com/xiaochangai/bloodedit/blob/main/LICENSE">MITNC-1.1 · 源码可用（非 OSI 开源）</a>
+  </footer>
+</body>
+</html>
