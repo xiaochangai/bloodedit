@@ -8,13 +8,13 @@ if ($env:VSCMD_ARG_TGT_ARCH -notin 'x64', 'amd64') {
 }
 $local = Join-Path $PSScriptRoot '..\.tools\windows\bin\blood.exe'
 $blood = if (Test-Path -LiteralPath $local) { (Resolve-Path -LiteralPath $local).Path }
-         else { (Get-Command blood.exe -CommandType Application).Source }
+         else { (Get-Command blood.exe -CommandType Application | Select-Object -First 1).Source }
 $version = & $blood --version
 if ($LASTEXITCODE -ne 0 -or "$version" -notmatch '^blood 0\.0\.23(\s|$)') {
     throw "Expected Blood 0.0.23, got $version"
 }
 Write-Host "$blood - $version"
-$clang = (Get-Command clang.exe -CommandType Application).Source
+$clang = (Get-Command clang.exe -CommandType Application | Select-Object -First 1).Source
 $null = Get-Command lld-link.exe -CommandType Application
 $compiler = (& $clang --version) -join ' '
 if ($LASTEXITCODE -ne 0 -or $compiler -notmatch 'clang version (\d+)' -or [int]$Matches[1] -lt 16 -or

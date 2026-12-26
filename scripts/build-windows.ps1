@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 Push-Location -LiteralPath (Join-Path $PSScriptRoot '..')
 try {
     . "$PSScriptRoot/windows-common.ps1"
-    $mt = (Get-Command mt.exe -CommandType Application).Source
+    $mt = (Get-Command mt.exe -CommandType Application | Select-Object -First 1).Source
     $out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutPath)
     if ([IO.Path]::GetExtension($out) -ne '.exe') { throw 'OutPath must end in .exe' }
     $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($out))
